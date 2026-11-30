@@ -62,6 +62,8 @@ Este proyecto ofrece una única API asíncrona, `AsyncLLMManager`, que:
 │   ├── orquestador.py               # asyncio: gather, timeout y Semaphore (solo librería estándar)
 │   ├── test_orquestador.py          # Tests: uv run pytest ejercicios
 │   ├── lcel_chain.py                # Primera cadena LCEL: prompt | modelo | StrOutputParser
+│   ├── agente_clima.py              # LangGraph: ciclo ReAct con ToolNode y memoria con MemorySaver
+│   ├── test_agente_clima.py         # Tests del agente (LLM falso, sin red)
 │   ├── pinecone_setup.py            # Pinecone: índice serverless, namespace y query
 │   └── ingestion_pipeline.py        # Ingesta por lotes con un índice simulado
 └── tests/
