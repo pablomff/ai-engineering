@@ -8,3 +8,4 @@ CLAUDE.md
 build/
 *.egg-info/
 vectorstore/
+checkpoints/

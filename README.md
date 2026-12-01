@@ -49,15 +49,23 @@ Este proyecto ofrece una única API asíncrona, `AsyncLLMManager`, que:
 │   │   ├── chain.py                 # Retriever, cadena LCEL y get_rag_response()
 │   │   ├── exceptions.py            # Errores propios del pipeline
 │   │   └── demo.py                  # Pregunta con respuesta + pregunta trampa
-│   └── rag_hibrido/                 # RAG híbrido (BM25 + vectores) sobre Pinecone
-│       ├── config.py                # Variables de entorno validadas (PINECONE_API_KEY, INDEX_NAME...)
-│       ├── embeddings.py            # Embeddings calculados por Pinecone (multilingual-e5-large, 1024 dims)
-│       ├── indice.py                # Setup: crea el índice serverless y verifica dimensión y modelo
-│       ├── ingesta.py               # Carga, chunking, embeddings y upsert por lotes con metadata
-│       ├── retriever.py             # RAGSystem: EnsembleRetriever de BM25 + Pinecone, top-5
-│       ├── evaluate.py              # Recall@5 y Precision@5 sobre el golden set
-│       ├── golden_set.json          # 5 preguntas con su documento esperado
-│       └── exceptions.py            # Errores propios del pipeline
+│   ├── rag_hibrido/                 # RAG híbrido (BM25 + vectores) sobre Pinecone
+│   │   ├── config.py                # Variables de entorno validadas (PINECONE_API_KEY, INDEX_NAME...)
+│   │   ├── embeddings.py            # Embeddings calculados por Pinecone (multilingual-e5-large, 1024 dims)
+│   │   ├── indice.py                # Setup: crea el índice serverless y verifica dimensión y modelo
+│   │   ├── ingesta.py               # Carga, chunking, embeddings y upsert por lotes con metadata
+│   │   ├── retriever.py             # RAGSystem: EnsembleRetriever de BM25 + Pinecone, top-5
+│   │   ├── evaluate.py              # Recall@5 y Precision@5 sobre el golden set
+│   │   ├── golden_set.json          # 5 preguntas con su documento esperado
+│   │   └── exceptions.py            # Errores propios del pipeline
+│   └── agente/                      # Agente ReAct (LangGraph) con memoria persistente en SQLite
+│       ├── base_datos.py            # Clientes y pedidos simulados, en memoria
+│       ├── herramientas.py          # buscar_cliente, buscar_pedidos, detalle_pedido (@tool)
+│       ├── grafo.py                 # StateGraph + ToolNode + tools_condition, AsyncSqliteSaver, preguntar()
+│       ├── traza.py                 # Mensajes de un turno -> traza ReAct (JSON y texto)
+│       ├── demo.py                  # Escenario de ejemplo o pregunta suelta en un thread_id
+│       ├── exceptions.py            # Errores propios del agente
+│       └── trazas/                  # Traza de una corrida real: traza_ejemplo.json y traza_ejemplo.log
 ├── ejercicios/                      # Scripts independientes, cada uno con su propio docstring
 │   ├── orquestador.py               # asyncio: gather, timeout y Semaphore (solo librería estándar)
 │   ├── test_orquestador.py          # Tests: uv run pytest ejercicios
@@ -72,7 +80,8 @@ Este proyecto ofrece una única API asíncrona, `AsyncLLMManager`, que:
     ├── test_error_mapping.py        # Traducción de excepciones de los SDKs a LLMError
     ├── test_extraccion.py           # Esquema, validación de la salida y cadena del pipeline de extracción
     ├── test_rag.py                  # Ingesta, base vectorial, contrato y cadena del RAG
-    └── test_rag_hibrido.py          # Índice, ingesta, recuperador y métricas del RAG híbrido
+    ├── test_rag_hibrido.py          # Índice, ingesta, recuperador y métricas del RAG híbrido
+    └── test_agente.py               # Herramientas, ciclo ReAct, recursion_limit, memoria y traza del agente
 ```
 
 ## Decisiones de diseño
@@ -631,3 +640,132 @@ Por eso **la ingesta se quedó con el corte por largo**. Con 5 preguntas por gru
 | `NamespaceVacioError` | No se corrió la ingesta, o Pinecone todavía no muestra los vectores recién subidos |
 | `IngestaIncompletaError` | Algún lote del upsert no se cargó ni con los reintentos. Volver a correr la ingesta completa el namespace |
 | `PineconeNoDisponibleError` | Falló Pinecone después de los reintentos. Guarda la excepción original como causa |
+
+## Agente ReAct con memoria persistente
+
+El código está en `pipelines/agente/`.
+
+Es un agente que responde preguntas sobre los clientes y pedidos de una distribuidora ficticia. A diferencia de los pipelines anteriores, que siguen un camino fijo, el agente **decide solo** qué herramienta usar, con qué argumentos y cuántas veces, hasta tener los datos para responder (ciclo **ReAct**: razonar, actuar, observar). La conversación se guarda en **SQLite** por `thread_id`, así que el agente recuerda lo hablado aunque el proceso se reinicie.
+
+```
+START -> agente --(tools_condition)--> tools -> agente -> ... -> END
+                \-- sin tool_calls ------------------------------> END
+```
+
+### Cómo correr
+
+```bash
+uv sync                      # instala las dependencias (incluye langgraph-checkpoint-sqlite)
+cp .env.example .env         # completar ANTHROPIC_API_KEY
+uv run pytest tests/test_agente.py -v    # tests: no usan la red ni la API
+```
+
+El demo tiene dos modos:
+
+```bash
+# Escenario de ejemplo: 3 conversaciones; regenera pipelines/agente/trazas/
+uv run python -m pipelines.agente.demo
+
+# Una pregunta en un hilo. Cada comando es un proceso nuevo: el segundo recuerda
+# al primero porque el estado está en checkpoints/agente.sqlite.
+uv run python -m pipelines.agente.demo --thread mi-sesion "¿Cuántos pedidos tuvo el cliente 102 y cuál fue el total?"
+uv run python -m pipelines.agente.demo --thread mi-sesion "¿y el último?"
+
+# Con otro thread_id, el agente no sabe de qué cliente le hablás
+uv run python -m pipelines.agente.demo --thread otra-sesion "¿y el último?"
+```
+
+Usa Anthropic a través de `ChatAnthropic`, con los mismos `Settings` que los otros pipelines: solo hace falta `ANTHROPIC_API_KEY`. La base de checkpoints (`checkpoints/agente.sqlite`) está en `.gitignore`; se puede cambiar con `--db`.
+
+### El escenario de ejemplo
+
+| Conversación | Qué prueba | Llamadas a herramientas |
+|---|---|---|
+| "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?" y después "¿Y el último?" | Razonamiento multi-paso (nombre → id → pedidos) y memoria del hilo | 2 y 1 |
+| "¿Cuánto gastó Pérez en total?" y después "El de Rosario." | Hay dos Pérez: el agente pide una aclaración en vez de elegir uno | 1 y 1 |
+| "¿Cuántos pedidos tiene Ferretería Tornillo?" | La búsqueda falla, el agente reintenta con otra palabra y el cliente no tiene pedidos | 3 |
+
+### Traza de ejemplo
+
+La traza de una corrida real está en `pipelines/agente/trazas/`: `traza_ejemplo.json` con los pasos estructurados y `traza_ejemplo.log` con el log de la corrida. El demo solo reemplaza esos archivos si el escenario termina bien: una corrida fallida (por ejemplo, sin API key) no pisa la traza guardada. Así se ve el primer turno (es lo que el demo imprime por la salida estándar):
+
+```
+Usuario: "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?"
+→ El agente decide usar la herramienta: buscar_cliente(nombre="Distribuidora Norte")
+→ La herramienta buscar_cliente devuelve: {"encontrados": 1, "clientes": [{"cliente_id": 102, "nombre": "Distribuidora Norte", "ciudad": "Salta"}]}
+→ El agente decide usar la herramienta: buscar_pedidos(cliente_id=102)
+→ La herramienta buscar_pedidos devuelve: {"cliente_id": 102, "cliente": "Distribuidora Norte", "pedidos": 3, "total": 14500, "ids_pedidos": [1003, 1005, 1008], "ultimo_pedido_id": 1008}
+→ El agente no pide más herramientas → responde.
+Respuesta: "Distribuidora Norte (Salta, cliente 102) hizo **3 pedidos** y gastó en total **$14.500**."
+
+Usuario: "¿Y el último?"
+→ El agente decide usar la herramienta: detalle_pedido(pedido_id=1008)
+→ La herramienta detalle_pedido devuelve: {"pedido_id": 1008, "cliente_id": 102, "fecha": "2026-11-20", "monto": 4500, "estado": "en camino", "productos": ["Caja de tornillos x500", "Mechas para metal x10"]}
+→ El agente no pide más herramientas → responde.
+Respuesta: "El último pedido de Distribuidora Norte es el **N.º 1008**: ..."
+```
+
+Y el reintento después de un error:
+
+```
+Usuario: "¿Cuántos pedidos tiene Ferretería Tornillo?"
+→ El agente decide usar la herramienta: buscar_cliente(nombre="Ferretería Tornillo")
+→ La herramienta buscar_cliente devuelve: {"encontrados": 0, "error": "No hay ningún cliente cuyo nombre contenga 'Ferretería Tornillo'.", "sugerencia": "Buscá de nuevo con una sola palabra distintiva del nombre. ..."}
+→ El agente decide usar la herramienta: buscar_cliente(nombre="Tornillo")
+→ La herramienta buscar_cliente devuelve: {"encontrados": 1, "clientes": [{"cliente_id": 104, "nombre": "Ferretería El Tornillo", "ciudad": "Mendoza"}]}
+→ El agente decide usar la herramienta: buscar_pedidos(cliente_id=104)
+→ La herramienta buscar_pedidos devuelve: {"cliente_id": 104, ..., "pedidos": 0, "total": 0, "aviso": "El cliente no tiene pedidos registrados."}
+→ El agente no pide más herramientas → responde.
+Respuesta: "Ferretería El Tornillo (Mendoza, cliente 104) no tiene pedidos registrados. ..."
+```
+
+### Uso
+
+```python
+from pathlib import Path
+from pipelines.agente.grafo import agente_persistente, crear_modelo, preguntar
+
+async with agente_persistente(crear_modelo(), Path("checkpoints/agente.sqlite")) as agente:
+    respuesta = await preguntar(agente, "¿Cuántos pedidos tuvo el cliente 102?", thread_id="sesion-1")
+    print(respuesta.texto, respuesta.llamadas_a_herramientas)
+```
+
+### Componentes
+
+| Componente | Dónde | Qué hace |
+|---|---|---|
+| Herramientas | `herramientas.py` | Tres corrutinas con `@tool(parse_docstring=True)` que consultan la base simulada. El docstring dice cuándo usar cada una y qué hacer con cada error; la sección `Args` describe cada parámetro en el esquema que recibe el modelo. |
+| Estado | `grafo.py` → `EstadoAgente` | Hereda de `MessagesState`: `messages` con el reducer `add_messages`, que acumula los mensajes de cada nodo. |
+| Grafo | `grafo.py` → `crear_agente()` | Nodo `agente` (el modelo con `bind_tools`), nodo `tools` (`ToolNode`), arista condicional `tools_condition` y la arista `tools -> agente` que cierra el ciclo. |
+| Persistencia | `grafo.py` → `agente_persistente()` | Compila el grafo con un `AsyncSqliteSaver` sobre un archivo SQLite. |
+| Ejecución | `grafo.py` → `preguntar()` | Repara el hilo si quedó cortado, invoca con `thread_id` y `recursion_limit=10`, registra cada paso ReAct en el log y traduce los errores a excepciones propias. |
+| Traza | `traza.py` | Convierte los mensajes de un turno en pasos `usuario` / `decision` / `observacion` / `respuesta` (JSON) o en el texto de arriba. |
+
+### Decisiones de diseño
+
+**Sin `if/else` propios para elegir herramientas.** El modelo decide leyendo los docstrings, y `tools_condition` solo mira si el último mensaje pide herramientas. Cuando el agente no usaba la herramienta esperada, el arreglo estaba en el docstring, no en el grafo.
+
+**Los errores de negocio son datos, no excepciones.** Un cliente inexistente, un nombre ambiguo o un cliente sin pedidos vuelven al modelo como un resultado con `error` o `aviso` y una `sugerencia` de cómo seguir. Así el agente reintenta con otro enfoque o pide una aclaración. Si el modelo pasa un argumento de tipo incorrecto, `ToolNode` le devuelve el error de validación y el modelo corrige. Cualquier otra excepción es un bug y se propaga.
+
+**`AsyncSqliteSaver` y no `SqliteSaver`.** Son la misma persistencia en SQLite. La variante async es la que corresponde dentro de un event loop: la síncrona bloquearía el loop en cada lectura y escritura del checkpoint.
+
+**`recursion_limit=10`.** Cada vuelta del ciclo son dos pasos (`agente` y `tools`), así que alcanza para 4 rondas de herramientas y la respuesta. Si se alcanza, `preguntar` lanza `AgenteSinConclusionError` y deja en el hilo un cierre del asistente. Si ese cierre falla (por ejemplo, la base está bloqueada), se loguea y la excepción que recibe quien llama sigue siendo `AgenteSinConclusionError`.
+
+**Un hilo cortado se repara al empezar el turno siguiente.** El checkpoint se guarda después de cada nodo. Si el turno se corta entre `agente` y `tools` (el `recursion_limit` con un límite impar, un Ctrl+C, una cancelación o una herramienta que lanza una excepción), el historial termina en una llamada a herramienta sin resultado. La API de Anthropic rechazaría cualquier pregunta siguiente en ese hilo, porque cada `tool_use` exige su `tool_result`. Por eso `preguntar` revisa el hilo antes de empezar y agrega un resultado "cancelado" por cada llamada pendiente. Revisar al principio cubre todas las causas, incluso un proceso que murió sin poder limpiar.
+
+**Al modelo le llega un historial acotado.** El checkpoint guarda la conversación completa (no se borra nada), pero al modelo se le envían solo los últimos 40 mensajes (`trim_messages`), cortando siempre en una pregunta del usuario para no separar una llamada de su resultado. El mensaje de sistema se antepone en cada llamada y no se guarda en el estado.
+
+**`add_messages` y no `operator.add`.** La guía sugiere `operator.add`; `MessagesState` usa `add_messages`, que además de concatenar reemplaza un mensaje si llega otro con el mismo id, en vez de duplicarlo.
+
+**El SDK queda dentro de `llm_client/providers/`.** El modelo se crea con `crear_chat_anthropic_desde_entorno()` y los errores del SDK se traducen con `traducir_error_anthropic()`. `pipelines/agente` no importa nada de `anthropic` (lo verifica un test).
+
+**Logs sin el contenido de los mensajes.** CLAUDE.md prohíbe loguear el contenido completo de los mensajes, y los argumentos de las herramientas (que copian texto del usuario) y sus resultados también lo son. El log registra solo la forma de cada paso: `buscar_cliente(nombre)`, `devuelve claves [encontrados, error, sugerencia] (con error)` y el largo de la pregunta y la respuesta. El contenido completo queda en la traza JSON, que es un archivo que se genera a propósito.
+
+**Errores propios.** `preguntar` solo lanza subclases de `AgenteError`. Cualquier otra excepción es un bug y se propaga tal cual, también en el demo:
+
+| Excepción | Cuándo |
+|---|---|
+| `PreguntaVaciaError` | La pregunta está vacía. También es `ValueError` |
+| `AgenteConfigError` | Falta `ANTHROPIC_API_KEY` u otra configuración es inválida |
+| `AgenteSinConclusionError` | Se alcanzó el `recursion_limit` sin respuesta. El hilo queda válido para seguir |
+| `AgenteProveedorError` | Falló la llamada a Anthropic después de los reintentos del SDK. Guarda la `LLMError` en `.error` |
