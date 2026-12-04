@@ -659,6 +659,26 @@ def test_formatear_traza_sigue_el_formato_del_ejemplo() -> None:
     ]
 
 
+def test_formatear_traza_muestra_el_razonamiento_antes_de_la_herramienta() -> None:
+    """Si el modelo escribe por qué usa la herramienta, la traza lo muestra antes de la llamada."""
+    decision = AIMessage(
+        content="Busco los pedidos del cliente 102.",
+        tool_calls=[{"name": "buscar_pedidos", "args": {"cliente_id": 102}, "id": "c1"}],
+    )
+
+    lineas = formatear_traza([decision]).splitlines()
+
+    assert lineas == [
+        "→ El agente razona: Busco los pedidos del cliente 102.",
+        "→ El agente decide usar la herramienta: buscar_pedidos(cliente_id=102)",
+    ]
+    assert construir_traza([decision])[0]["razonamiento"] == "Busco los pedidos del cliente 102."
+
+
+def test_el_sistema_pide_explicar_cada_herramienta_antes_de_usarla() -> None:
+    assert "Antes de usar una herramienta" in SISTEMA
+
+
 # --- Demo y traza del repo ------------------------------------------------------
 
 
@@ -727,6 +747,26 @@ async def test_el_demo_devuelve_1_ante_una_pregunta_vacia(tmp_path: Path) -> Non
     args = argparse.Namespace(pregunta=" ", thread="t", db=tmp_path / "db.sqlite", trazas=tmp_path)
 
     assert await demo.ejecutar(args, ModeloFalso(respuestas=[])) == 1
+
+
+EJEMPLO_DE_LA_CONSIGNA = "¿Cuántos pedidos tuvo el cliente 102 y cuál fue el total?"
+
+
+def test_el_escenario_empieza_con_el_ejemplo_de_la_consigna_y_su_seguimiento() -> None:
+    primera = demo.ESCENARIO[0]
+
+    assert primera.preguntas == (EJEMPLO_DE_LA_CONSIGNA, "¿Y el último?")
+
+
+def test_la_traza_del_repo_incluye_el_ejemplo_de_la_consigna_con_su_razonamiento() -> None:
+    """La traza real tiene el ejemplo de la consigna, y cada decisión explica su porqué."""
+    traza = json.loads(TRAZA_DEL_REPO.read_text(encoding="utf-8"))
+    turnos = [t for c in traza["conversaciones"] for t in c["turnos"]]
+    decisiones = [p for t in turnos for p in t["pasos"] if p["paso"] == "decision"]
+
+    assert turnos[0]["pregunta"] == EJEMPLO_DE_LA_CONSIGNA
+    assert turnos[0]["llamadas_a_herramientas"] >= 1
+    assert decisiones and all(d["razonamiento"] for d in decisiones)
 
 
 def test_la_traza_del_repo_muestra_razonamiento_multi_paso() -> None:

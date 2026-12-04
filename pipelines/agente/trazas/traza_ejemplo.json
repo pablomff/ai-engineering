@@ -2,46 +2,20 @@
   "recursion_limit": 10,
   "conversaciones": [
     {
-      "thread_id": "pedidos-20261204-181606",
-      "objetivo": "Razonamiento multi-paso (nombre -> id -> pedidos) y memoria del hilo",
+      "thread_id": "consigna-20261204-182757",
+      "objetivo": "El ejemplo de la consigna: pedidos del cliente 102 y memoria del hilo",
       "turnos": [
         {
-          "pregunta": "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?",
-          "llamadas_a_herramientas": 2,
+          "pregunta": "¿Cuántos pedidos tuvo el cliente 102 y cuál fue el total?",
+          "llamadas_a_herramientas": 1,
           "pasos": [
             {
               "paso": "usuario",
-              "texto": "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?"
+              "texto": "¿Cuántos pedidos tuvo el cliente 102 y cuál fue el total?"
             },
             {
               "paso": "decision",
-              "razonamiento": null,
-              "herramientas": [
-                {
-                  "nombre": "buscar_cliente",
-                  "argumentos": {
-                    "nombre": "Distribuidora Norte"
-                  }
-                }
-              ]
-            },
-            {
-              "paso": "observacion",
-              "herramienta": "buscar_cliente",
-              "resultado": {
-                "encontrados": 1,
-                "clientes": [
-                  {
-                    "cliente_id": 102,
-                    "nombre": "Distribuidora Norte",
-                    "ciudad": "Salta"
-                  }
-                ]
-              }
-            },
-            {
-              "paso": "decision",
-              "razonamiento": null,
+              "razonamiento": "Voy a buscar el resumen de pedidos del cliente 102 para saber cuántos tuvo y el total gastado.",
               "herramientas": [
                 {
                   "nombre": "buscar_pedidos",
@@ -69,7 +43,7 @@
             },
             {
               "paso": "respuesta",
-              "texto": "Distribuidora Norte (Salta, cliente 102) hizo **3 pedidos** y gastó en total **$14.500**."
+              "texto": "El cliente 102 (Distribuidora Norte) hizo **3 pedidos** (1003, 1005 y 1008) y en total gastó **$14.500**."
             }
           ]
         },
@@ -83,7 +57,7 @@
             },
             {
               "paso": "decision",
-              "razonamiento": null,
+              "razonamiento": "Busco el detalle del último pedido de Distribuidora Norte, el 1008.",
               "herramientas": [
                 {
                   "nombre": "detalle_pedido",
@@ -110,14 +84,88 @@
             },
             {
               "paso": "respuesta",
-              "texto": "El último pedido de Distribuidora Norte es el **N.º 1008**:\n\n- **Fecha:** 20/11/2026\n- **Monto:** $4.500\n- **Estado:** en camino\n- **Productos:** caja de tornillos x500 y mechas para metal x10"
+              "texto": "El último pedido de Distribuidora Norte es el **1008**:\n\n- **Fecha:** 20/11/2026\n- **Monto:** $4.500\n- **Estado:** en camino, todavía no se entregó\n- **Productos:** caja de tornillos x500 y mechas para metal x10"
             }
           ]
         }
       ]
     },
     {
-      "thread_id": "aclaracion-20261204-181606",
+      "thread_id": "multipaso-20261204-182757",
+      "objetivo": "Razonamiento multi-paso: nombre -> id -> pedidos",
+      "turnos": [
+        {
+          "pregunta": "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?",
+          "llamadas_a_herramientas": 2,
+          "pasos": [
+            {
+              "paso": "usuario",
+              "texto": "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?"
+            },
+            {
+              "paso": "decision",
+              "razonamiento": "Necesito el número de cliente de Distribuidora Norte para buscar sus pedidos.",
+              "herramientas": [
+                {
+                  "nombre": "buscar_cliente",
+                  "argumentos": {
+                    "nombre": "Distribuidora Norte"
+                  }
+                }
+              ]
+            },
+            {
+              "paso": "observacion",
+              "herramienta": "buscar_cliente",
+              "resultado": {
+                "encontrados": 1,
+                "clientes": [
+                  {
+                    "cliente_id": 102,
+                    "nombre": "Distribuidora Norte",
+                    "ciudad": "Salta"
+                  }
+                ]
+              }
+            },
+            {
+              "paso": "decision",
+              "razonamiento": "Ya tengo el cliente_id (102). Ahora busco el resumen de sus pedidos para obtener la cantidad y el total.",
+              "herramientas": [
+                {
+                  "nombre": "buscar_pedidos",
+                  "argumentos": {
+                    "cliente_id": 102
+                  }
+                }
+              ]
+            },
+            {
+              "paso": "observacion",
+              "herramienta": "buscar_pedidos",
+              "resultado": {
+                "cliente_id": 102,
+                "cliente": "Distribuidora Norte",
+                "pedidos": 3,
+                "total": 14500,
+                "ids_pedidos": [
+                  1003,
+                  1005,
+                  1008
+                ],
+                "ultimo_pedido_id": 1008
+              }
+            },
+            {
+              "paso": "respuesta",
+              "texto": "Distribuidora Norte (Salta) tuvo **3 pedidos** y el total es de **$14.500**.\n\nLos pedidos son el 1003, el 1005 y el 1008, que es el último."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "thread_id": "aclaracion-20261204-182757",
       "objetivo": "Nombre ambiguo: el agente pide una aclaración y sigue con la respuesta",
       "turnos": [
         {
@@ -130,7 +178,7 @@
             },
             {
               "paso": "decision",
-              "razonamiento": null,
+              "razonamiento": "Necesito el número de cliente de Pérez para poder buscar sus pedidos.",
               "herramientas": [
                 {
                   "nombre": "buscar_cliente",
@@ -162,7 +210,7 @@
             },
             {
               "paso": "respuesta",
-              "texto": "Encontré dos clientes que se llaman Pérez:\n\n1. **Ana Pérez** (Córdoba)\n2. **Juan Pérez** (Rosario)\n\n¿Por cuál de los dos me preguntás?"
+              "texto": "Encontré dos clientes con el apellido Pérez:\n\n1. **Ana Pérez**, de Córdoba\n2. **Juan Pérez**, de Rosario\n\n¿Cuál de los dos es? Así busco cuánto gastó en total."
             }
           ]
         },
@@ -176,7 +224,7 @@
             },
             {
               "paso": "decision",
-              "razonamiento": null,
+              "razonamiento": "Busco los pedidos de Juan Pérez (cliente 103) para obtener el total gastado.",
               "herramientas": [
                 {
                   "nombre": "buscar_pedidos",
@@ -202,14 +250,14 @@
             },
             {
               "paso": "respuesta",
-              "texto": "Juan Pérez, de Rosario, gastó **$12.800** en total, todo en un solo pedido (el n.º 1002)."
+              "texto": "Juan Pérez, de Rosario, gastó **$12.800** en total. Lo gastó en un solo pedido, el N.° 1002."
             }
           ]
         }
       ]
     },
     {
-      "thread_id": "reintento-20261204-181606",
+      "thread_id": "reintento-20261204-182757",
       "objetivo": "La búsqueda falla, el agente reintenta y el cliente no tiene pedidos",
       "turnos": [
         {
@@ -222,7 +270,7 @@
             },
             {
               "paso": "decision",
-              "razonamiento": null,
+              "razonamiento": "Necesito el número de cliente de Ferretería Tornillo para buscar sus pedidos.",
               "herramientas": [
                 {
                   "nombre": "buscar_cliente",
@@ -243,7 +291,7 @@
             },
             {
               "paso": "decision",
-              "razonamiento": null,
+              "razonamiento": "No hubo coincidencias; pruebo con la palabra distintiva \"Tornillo\".",
               "herramientas": [
                 {
                   "nombre": "buscar_cliente",
@@ -269,7 +317,7 @@
             },
             {
               "paso": "decision",
-              "razonamiento": null,
+              "razonamiento": "Encontré a Ferretería El Tornillo (id 104); busco sus pedidos.",
               "herramientas": [
                 {
                   "nombre": "buscar_pedidos",
@@ -294,7 +342,7 @@
             },
             {
               "paso": "respuesta",
-              "texto": "Ferretería El Tornillo (Mendoza, cliente N.º 104) no tiene pedidos registrados. Con «Ferretería Tornillo» no apareció nadie, así que busqué solo «Tornillo» y salió únicamente ese cliente."
+              "texto": "**Ferretería El Tornillo** (Mendoza, cliente n.º 104) **no tiene pedidos registrados.**\n\nCon el nombre exacto \"Ferretería Tornillo\" no apareció ningún cliente. Es el único que encontré al buscar \"Tornillo\". Si te referías a otro, pasame el nombre completo."
             }
           ]
         }

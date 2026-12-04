@@ -2,7 +2,7 @@
 
 Uso::
 
-    # Escenario completo: 3 conversaciones, guarda la traza en pipelines/agente/trazas/
+    # Escenario completo: 4 conversaciones, guarda la traza en pipelines/agente/trazas/
     uv run python -m pipelines.agente.demo
 
     # Una pregunta en un hilo. Se puede cortar el proceso y volver a preguntar
@@ -12,14 +12,19 @@ Uso::
 
 El escenario cubre los criterios del agente, uno por conversación:
 
-1. **Razonamiento multi-paso y memoria**: pregunta por un cliente por su
-   nombre (el agente tiene que buscar el id y después los pedidos: dos
-   herramientas) y luego "¿Y el último?" en el mismo hilo.
-2. **Aclaración**: "Pérez" coincide con dos clientes; el agente tiene que
+1. **El ejemplo de la consigna y memoria**: "¿Cuántos pedidos tuvo el
+   cliente 102 y cuál fue el total?" y luego "¿Y el último?" en el mismo
+   hilo, que solo se entiende recordando el turno anterior.
+2. **Razonamiento multi-paso**: pregunta por un cliente por su nombre; el
+   agente tiene que buscar el id y después los pedidos (dos herramientas).
+3. **Aclaración**: "Pérez" coincide con dos clientes; el agente tiene que
    preguntar a cuál se refiere y seguir con la respuesta del usuario.
-3. **Error y segundo intento**: "Ferretería Tornillo" no coincide con ningún
+4. **Error y segundo intento**: "Ferretería Tornillo" no coincide con ningún
    nombre; el agente tiene que reintentar con otra palabra, y el cliente que
    encuentra no tiene pedidos (información incompleta).
+
+Antes de cada herramienta el agente escribe en una frase qué busca y por qué
+(lo pide ``SISTEMA``): en la traza aparece como "El agente razona".
 
 La traza sale en tres formatos: el texto de cada turno por la salida
 estándar, ``traza_ejemplo.json`` con los pasos estructurados y
@@ -73,12 +78,17 @@ class Conversacion:
 
 ESCENARIO: tuple[Conversacion, ...] = (
     Conversacion(
-        nombre="pedidos",
-        objetivo="Razonamiento multi-paso (nombre -> id -> pedidos) y memoria del hilo",
+        nombre="consigna",
+        objetivo="El ejemplo de la consigna: pedidos del cliente 102 y memoria del hilo",
         preguntas=(
-            "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?",
+            "¿Cuántos pedidos tuvo el cliente 102 y cuál fue el total?",
             "¿Y el último?",
         ),
+    ),
+    Conversacion(
+        nombre="multipaso",
+        objetivo="Razonamiento multi-paso: nombre -> id -> pedidos",
+        preguntas=("¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?",),
     ),
     Conversacion(
         nombre="aclaracion",
