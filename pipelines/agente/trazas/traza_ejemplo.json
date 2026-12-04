@@ -1,0 +1,304 @@
+{
+  "recursion_limit": 10,
+  "conversaciones": [
+    {
+      "thread_id": "pedidos-20261204-181606",
+      "objetivo": "Razonamiento multi-paso (nombre -> id -> pedidos) y memoria del hilo",
+      "turnos": [
+        {
+          "pregunta": "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?",
+          "llamadas_a_herramientas": 2,
+          "pasos": [
+            {
+              "paso": "usuario",
+              "texto": "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?"
+            },
+            {
+              "paso": "decision",
+              "razonamiento": null,
+              "herramientas": [
+                {
+                  "nombre": "buscar_cliente",
+                  "argumentos": {
+                    "nombre": "Distribuidora Norte"
+                  }
+                }
+              ]
+            },
+            {
+              "paso": "observacion",
+              "herramienta": "buscar_cliente",
+              "resultado": {
+                "encontrados": 1,
+                "clientes": [
+                  {
+                    "cliente_id": 102,
+                    "nombre": "Distribuidora Norte",
+                    "ciudad": "Salta"
+                  }
+                ]
+              }
+            },
+            {
+              "paso": "decision",
+              "razonamiento": null,
+              "herramientas": [
+                {
+                  "nombre": "buscar_pedidos",
+                  "argumentos": {
+                    "cliente_id": 102
+                  }
+                }
+              ]
+            },
+            {
+              "paso": "observacion",
+              "herramienta": "buscar_pedidos",
+              "resultado": {
+                "cliente_id": 102,
+                "cliente": "Distribuidora Norte",
+                "pedidos": 3,
+                "total": 14500,
+                "ids_pedidos": [
+                  1003,
+                  1005,
+                  1008
+                ],
+                "ultimo_pedido_id": 1008
+              }
+            },
+            {
+              "paso": "respuesta",
+              "texto": "Distribuidora Norte (Salta, cliente 102) hizo **3 pedidos** y gastó en total **$14.500**."
+            }
+          ]
+        },
+        {
+          "pregunta": "¿Y el último?",
+          "llamadas_a_herramientas": 1,
+          "pasos": [
+            {
+              "paso": "usuario",
+              "texto": "¿Y el último?"
+            },
+            {
+              "paso": "decision",
+              "razonamiento": null,
+              "herramientas": [
+                {
+                  "nombre": "detalle_pedido",
+                  "argumentos": {
+                    "pedido_id": 1008
+                  }
+                }
+              ]
+            },
+            {
+              "paso": "observacion",
+              "herramienta": "detalle_pedido",
+              "resultado": {
+                "pedido_id": 1008,
+                "cliente_id": 102,
+                "fecha": "2026-11-20",
+                "monto": 4500,
+                "estado": "en camino",
+                "productos": [
+                  "Caja de tornillos x500",
+                  "Mechas para metal x10"
+                ]
+              }
+            },
+            {
+              "paso": "respuesta",
+              "texto": "El último pedido de Distribuidora Norte es el **N.º 1008**:\n\n- **Fecha:** 20/11/2026\n- **Monto:** $4.500\n- **Estado:** en camino\n- **Productos:** caja de tornillos x500 y mechas para metal x10"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "thread_id": "aclaracion-20261204-181606",
+      "objetivo": "Nombre ambiguo: el agente pide una aclaración y sigue con la respuesta",
+      "turnos": [
+        {
+          "pregunta": "¿Cuánto gastó Pérez en total?",
+          "llamadas_a_herramientas": 1,
+          "pasos": [
+            {
+              "paso": "usuario",
+              "texto": "¿Cuánto gastó Pérez en total?"
+            },
+            {
+              "paso": "decision",
+              "razonamiento": null,
+              "herramientas": [
+                {
+                  "nombre": "buscar_cliente",
+                  "argumentos": {
+                    "nombre": "Pérez"
+                  }
+                }
+              ]
+            },
+            {
+              "paso": "observacion",
+              "herramienta": "buscar_cliente",
+              "resultado": {
+                "encontrados": 2,
+                "clientes": [
+                  {
+                    "cliente_id": 101,
+                    "nombre": "Ana Pérez",
+                    "ciudad": "Córdoba"
+                  },
+                  {
+                    "cliente_id": 103,
+                    "nombre": "Juan Pérez",
+                    "ciudad": "Rosario"
+                  }
+                ],
+                "aviso": "Hay más de un cliente con ese nombre. No elijas uno: preguntale al usuario a cuál se refiere, mostrando el nombre y la ciudad de cada uno."
+              }
+            },
+            {
+              "paso": "respuesta",
+              "texto": "Encontré dos clientes que se llaman Pérez:\n\n1. **Ana Pérez** (Córdoba)\n2. **Juan Pérez** (Rosario)\n\n¿Por cuál de los dos me preguntás?"
+            }
+          ]
+        },
+        {
+          "pregunta": "El de Rosario.",
+          "llamadas_a_herramientas": 1,
+          "pasos": [
+            {
+              "paso": "usuario",
+              "texto": "El de Rosario."
+            },
+            {
+              "paso": "decision",
+              "razonamiento": null,
+              "herramientas": [
+                {
+                  "nombre": "buscar_pedidos",
+                  "argumentos": {
+                    "cliente_id": 103
+                  }
+                }
+              ]
+            },
+            {
+              "paso": "observacion",
+              "herramienta": "buscar_pedidos",
+              "resultado": {
+                "cliente_id": 103,
+                "cliente": "Juan Pérez",
+                "pedidos": 1,
+                "total": 12800,
+                "ids_pedidos": [
+                  1002
+                ],
+                "ultimo_pedido_id": 1002
+              }
+            },
+            {
+              "paso": "respuesta",
+              "texto": "Juan Pérez, de Rosario, gastó **$12.800** en total, todo en un solo pedido (el n.º 1002)."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "thread_id": "reintento-20261204-181606",
+      "objetivo": "La búsqueda falla, el agente reintenta y el cliente no tiene pedidos",
+      "turnos": [
+        {
+          "pregunta": "¿Cuántos pedidos tiene Ferretería Tornillo?",
+          "llamadas_a_herramientas": 3,
+          "pasos": [
+            {
+              "paso": "usuario",
+              "texto": "¿Cuántos pedidos tiene Ferretería Tornillo?"
+            },
+            {
+              "paso": "decision",
+              "razonamiento": null,
+              "herramientas": [
+                {
+                  "nombre": "buscar_cliente",
+                  "argumentos": {
+                    "nombre": "Ferretería Tornillo"
+                  }
+                }
+              ]
+            },
+            {
+              "paso": "observacion",
+              "herramienta": "buscar_cliente",
+              "resultado": {
+                "encontrados": 0,
+                "error": "No hay ningún cliente cuyo nombre contenga 'Ferretería Tornillo'.",
+                "sugerencia": "Buscá de nuevo con una sola palabra distintiva del nombre. Si tampoco aparece, pedile al usuario el nombre exacto."
+              }
+            },
+            {
+              "paso": "decision",
+              "razonamiento": null,
+              "herramientas": [
+                {
+                  "nombre": "buscar_cliente",
+                  "argumentos": {
+                    "nombre": "Tornillo"
+                  }
+                }
+              ]
+            },
+            {
+              "paso": "observacion",
+              "herramienta": "buscar_cliente",
+              "resultado": {
+                "encontrados": 1,
+                "clientes": [
+                  {
+                    "cliente_id": 104,
+                    "nombre": "Ferretería El Tornillo",
+                    "ciudad": "Mendoza"
+                  }
+                ]
+              }
+            },
+            {
+              "paso": "decision",
+              "razonamiento": null,
+              "herramientas": [
+                {
+                  "nombre": "buscar_pedidos",
+                  "argumentos": {
+                    "cliente_id": 104
+                  }
+                }
+              ]
+            },
+            {
+              "paso": "observacion",
+              "herramienta": "buscar_pedidos",
+              "resultado": {
+                "cliente_id": 104,
+                "cliente": "Ferretería El Tornillo",
+                "pedidos": 0,
+                "total": 0,
+                "ids_pedidos": [],
+                "ultimo_pedido_id": null,
+                "aviso": "El cliente no tiene pedidos registrados."
+              }
+            },
+            {
+              "paso": "respuesta",
+              "texto": "Ferretería El Tornillo (Mendoza, cliente N.º 104) no tiene pedidos registrados. Con «Ferretería Tornillo» no apareció nadie, así que busqué solo «Tornillo» y salió únicamente ese cliente."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

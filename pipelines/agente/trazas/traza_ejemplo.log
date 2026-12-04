@@ -1,0 +1,31 @@
+18:16:06 INFO pipelines.agente.grafo: Pregunta en el hilo 'pedidos-20261204-181606' (73 caracteres)
+18:16:08 INFO pipelines.agente.grafo: → Decide usar la herramienta: buscar_cliente(nombre)
+18:16:08 INFO pipelines.agente.grafo: ← buscar_cliente devuelve claves [encontrados, clientes]
+18:16:09 INFO pipelines.agente.grafo: → Decide usar la herramienta: buscar_pedidos(cliente_id)
+18:16:09 INFO pipelines.agente.grafo: ← buscar_pedidos devuelve claves [cliente_id, cliente, pedidos, total, ids_pedidos, ultimo_pedido_id]
+18:16:10 INFO pipelines.agente.grafo: → Ya no pide herramientas: responde (89 caracteres)
+18:16:10 INFO pipelines.agente.grafo: Turno terminado: 2 llamada(s) a herramientas
+18:16:10 INFO pipelines.agente.grafo: Pregunta en el hilo 'pedidos-20261204-181606' (13 caracteres)
+18:16:11 INFO pipelines.agente.grafo: → Decide usar la herramienta: detalle_pedido(pedido_id)
+18:16:11 INFO pipelines.agente.grafo: ← detalle_pedido devuelve claves [pedido_id, cliente_id, fecha, monto, estado, productos]
+18:16:13 INFO pipelines.agente.grafo: → Ya no pide herramientas: responde (192 caracteres)
+18:16:13 INFO pipelines.agente.grafo: Turno terminado: 1 llamada(s) a herramientas
+18:16:13 INFO pipelines.agente.grafo: Pregunta en el hilo 'aclaracion-20261204-181606' (29 caracteres)
+18:16:13 INFO pipelines.agente.grafo: → Decide usar la herramienta: buscar_cliente(nombre)
+18:16:14 INFO pipelines.agente.grafo: ← buscar_cliente devuelve claves [encontrados, clientes, aviso] (con aviso)
+18:16:15 INFO pipelines.agente.grafo: → Ya no pide herramientas: responde (134 caracteres)
+18:16:15 INFO pipelines.agente.grafo: Turno terminado: 1 llamada(s) a herramientas
+18:16:15 INFO pipelines.agente.grafo: Pregunta en el hilo 'aclaracion-20261204-181606' (14 caracteres)
+18:16:16 INFO pipelines.agente.grafo: → Decide usar la herramienta: buscar_pedidos(cliente_id)
+18:16:16 INFO pipelines.agente.grafo: ← buscar_pedidos devuelve claves [cliente_id, cliente, pedidos, total, ids_pedidos, ultimo_pedido_id]
+18:16:17 INFO pipelines.agente.grafo: → Ya no pide herramientas: responde (89 caracteres)
+18:16:17 INFO pipelines.agente.grafo: Turno terminado: 1 llamada(s) a herramientas
+18:16:17 INFO pipelines.agente.grafo: Pregunta en el hilo 'reintento-20261204-181606' (43 caracteres)
+18:16:18 INFO pipelines.agente.grafo: → Decide usar la herramienta: buscar_cliente(nombre)
+18:16:18 INFO pipelines.agente.grafo: ← buscar_cliente devuelve claves [encontrados, error, sugerencia] (con error)
+18:16:19 INFO pipelines.agente.grafo: → Decide usar la herramienta: buscar_cliente(nombre)
+18:16:19 INFO pipelines.agente.grafo: ← buscar_cliente devuelve claves [encontrados, clientes]
+18:16:20 INFO pipelines.agente.grafo: → Decide usar la herramienta: buscar_pedidos(cliente_id)
+18:16:20 INFO pipelines.agente.grafo: ← buscar_pedidos devuelve claves [cliente_id, cliente, pedidos, total, ids_pedidos, ultimo_pedido_id, aviso] (con aviso)
+18:16:22 INFO pipelines.agente.grafo: → Ya no pide herramientas: responde (187 caracteres)
+18:16:22 INFO pipelines.agente.grafo: Turno terminado: 3 llamada(s) a herramientas
