@@ -663,7 +663,7 @@ uv run pytest tests/test_agente.py -v    # tests: no usan la red ni la API
 El demo tiene dos modos:
 
 ```bash
-# Escenario de ejemplo: 3 conversaciones; regenera pipelines/agente/trazas/
+# Escenario de ejemplo: 4 conversaciones; regenera pipelines/agente/trazas/
 uv run python -m pipelines.agente.demo
 
 # Una pregunta en un hilo. Cada comando es un proceso nuevo: el segundo recuerda
@@ -681,42 +681,60 @@ Usa Anthropic a través de `ChatAnthropic`, con los mismos `Settings` que los ot
 
 | Conversación | Qué prueba | Llamadas a herramientas |
 |---|---|---|
-| "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?" y después "¿Y el último?" | Razonamiento multi-paso (nombre → id → pedidos) y memoria del hilo | 2 y 1 |
+| "¿Cuántos pedidos tuvo el cliente 102 y cuál fue el total?" y después "¿Y el último?" | El ejemplo de la consigna, y memoria del hilo: "¿Y el último?" solo se entiende recordando el turno anterior | 1 y 1 |
+| "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?" | Razonamiento multi-paso: nombre → id → pedidos | 2 |
 | "¿Cuánto gastó Pérez en total?" y después "El de Rosario." | Hay dos Pérez: el agente pide una aclaración en vez de elegir uno | 1 y 1 |
 | "¿Cuántos pedidos tiene Ferretería Tornillo?" | La búsqueda falla, el agente reintenta con otra palabra y el cliente no tiene pedidos | 3 |
 
 ### Traza de ejemplo
 
-La traza de una corrida real está en `pipelines/agente/trazas/`: `traza_ejemplo.json` con los pasos estructurados y `traza_ejemplo.log` con el log de la corrida. El demo solo reemplaza esos archivos si el escenario termina bien: una corrida fallida (por ejemplo, sin API key) no pisa la traza guardada. Así se ve el primer turno (es lo que el demo imprime por la salida estándar):
+La traza de una corrida real está en `pipelines/agente/trazas/`: `traza_ejemplo.json` con los pasos estructurados y `traza_ejemplo.log` con el log de la corrida. El demo solo reemplaza esos archivos si el escenario termina bien: una corrida fallida (por ejemplo, sin API key) no pisa la traza guardada. Antes de cada herramienta, el agente escribe en una frase qué va a buscar y por qué (lo pide el mensaje de sistema), y la traza lo muestra como "El agente razona". Así se ve el ejemplo de la consigna (es lo que el demo imprime por la salida estándar):
 
 ```
-Usuario: "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?"
-→ El agente decide usar la herramienta: buscar_cliente(nombre="Distribuidora Norte")
-→ La herramienta buscar_cliente devuelve: {"encontrados": 1, "clientes": [{"cliente_id": 102, "nombre": "Distribuidora Norte", "ciudad": "Salta"}]}
+Usuario: "¿Cuántos pedidos tuvo el cliente 102 y cuál fue el total?"
+→ El agente razona: Voy a buscar el resumen de pedidos del cliente 102 para saber cuántos tuvo y el total gastado.
 → El agente decide usar la herramienta: buscar_pedidos(cliente_id=102)
 → La herramienta buscar_pedidos devuelve: {"cliente_id": 102, "cliente": "Distribuidora Norte", "pedidos": 3, "total": 14500, "ids_pedidos": [1003, 1005, 1008], "ultimo_pedido_id": 1008}
 → El agente no pide más herramientas → responde.
-Respuesta: "Distribuidora Norte (Salta, cliente 102) hizo **3 pedidos** y gastó en total **$14.500**."
+Respuesta: "El cliente 102 (Distribuidora Norte) hizo **3 pedidos** (1003, 1005 y 1008) y en total gastó **$14.500**."
 
 Usuario: "¿Y el último?"
+→ El agente razona: Busco el detalle del último pedido de Distribuidora Norte, el 1008.
 → El agente decide usar la herramienta: detalle_pedido(pedido_id=1008)
 → La herramienta detalle_pedido devuelve: {"pedido_id": 1008, "cliente_id": 102, "fecha": "2026-11-20", "monto": 4500, "estado": "en camino", "productos": ["Caja de tornillos x500", "Mechas para metal x10"]}
 → El agente no pide más herramientas → responde.
-Respuesta: "El último pedido de Distribuidora Norte es el **N.º 1008**: ..."
+Respuesta: "El último pedido de Distribuidora Norte es el **1008**: ..."
+```
+
+El razonamiento multi-paso, cuando el usuario da el nombre y no el número:
+
+```
+Usuario: "¿Cuántos pedidos tuvo el cliente Distribuidora Norte y cuál fue el total?"
+→ El agente razona: Necesito el número de cliente de Distribuidora Norte para buscar sus pedidos.
+→ El agente decide usar la herramienta: buscar_cliente(nombre="Distribuidora Norte")
+→ La herramienta buscar_cliente devuelve: {"encontrados": 1, "clientes": [{"cliente_id": 102, "nombre": "Distribuidora Norte", "ciudad": "Salta"}]}
+→ El agente razona: Ya tengo el cliente_id (102). Ahora busco el resumen de sus pedidos para obtener la cantidad y el total.
+→ El agente decide usar la herramienta: buscar_pedidos(cliente_id=102)
+→ La herramienta buscar_pedidos devuelve: {"cliente_id": 102, ..., "pedidos": 3, "total": 14500, ...}
+→ El agente no pide más herramientas → responde.
+Respuesta: "Distribuidora Norte (Salta) tuvo **3 pedidos** y el total es de **$14.500**. ..."
 ```
 
 Y el reintento después de un error:
 
 ```
 Usuario: "¿Cuántos pedidos tiene Ferretería Tornillo?"
+→ El agente razona: Necesito el número de cliente de Ferretería Tornillo para buscar sus pedidos.
 → El agente decide usar la herramienta: buscar_cliente(nombre="Ferretería Tornillo")
 → La herramienta buscar_cliente devuelve: {"encontrados": 0, "error": "No hay ningún cliente cuyo nombre contenga 'Ferretería Tornillo'.", "sugerencia": "Buscá de nuevo con una sola palabra distintiva del nombre. ..."}
+→ El agente razona: No hubo coincidencias; pruebo con la palabra distintiva "Tornillo".
 → El agente decide usar la herramienta: buscar_cliente(nombre="Tornillo")
 → La herramienta buscar_cliente devuelve: {"encontrados": 1, "clientes": [{"cliente_id": 104, "nombre": "Ferretería El Tornillo", "ciudad": "Mendoza"}]}
+→ El agente razona: Encontré a Ferretería El Tornillo (id 104); busco sus pedidos.
 → El agente decide usar la herramienta: buscar_pedidos(cliente_id=104)
 → La herramienta buscar_pedidos devuelve: {"cliente_id": 104, ..., "pedidos": 0, "total": 0, "aviso": "El cliente no tiene pedidos registrados."}
 → El agente no pide más herramientas → responde.
-Respuesta: "Ferretería El Tornillo (Mendoza, cliente 104) no tiene pedidos registrados. ..."
+Respuesta: "**Ferretería El Tornillo** (Mendoza, cliente n.º 104) **no tiene pedidos registrados.** ..."
 ```
 
 ### Uso
@@ -752,6 +770,8 @@ async with agente_persistente(crear_modelo(), Path("checkpoints/agente.sqlite"))
 **`recursion_limit=10`.** Cada vuelta del ciclo son dos pasos (`agente` y `tools`), así que alcanza para 4 rondas de herramientas y la respuesta. Si se alcanza, `preguntar` lanza `AgenteSinConclusionError` y deja en el hilo un cierre del asistente. Si ese cierre falla (por ejemplo, la base está bloqueada), se loguea y la excepción que recibe quien llama sigue siendo `AgenteSinConclusionError`.
 
 **Un hilo cortado se repara al empezar el turno siguiente.** El checkpoint se guarda después de cada nodo. Si el turno se corta entre `agente` y `tools` (el `recursion_limit` con un límite impar, un Ctrl+C, una cancelación o una herramienta que lanza una excepción), el historial termina en una llamada a herramienta sin resultado. La API de Anthropic rechazaría cualquier pregunta siguiente en ese hilo, porque cada `tool_use` exige su `tool_result`. Por eso `preguntar` revisa el hilo antes de empezar y agrega un resultado "cancelado" por cada llamada pendiente. Revisar al principio cubre todas las causas, incluso un proceso que murió sin poder limpiar.
+
+**El razonamiento queda escrito.** Por defecto, Claude pide una herramienta sin escribir nada antes, y la traza mostraba la decisión pero no el porqué. Una regla del mensaje de sistema le pide una frase breve antes de cada herramienta ("Necesito el número de cliente de Distribuidora Norte para buscar sus pedidos."). Ese texto viaja en el mismo `AIMessage` que el pedido de herramienta, y `traza.py` lo muestra como "El agente razona". No cambia qué herramientas usa: solo hace visible el razonamiento.
 
 **Al modelo le llega un historial acotado.** El checkpoint guarda la conversación completa (no se borra nada), pero al modelo se le envían solo los últimos 40 mensajes (`trim_messages`), cortando siempre en una pregunta del usuario para no separar una llamada de su resultado. El mensaje de sistema se antepone en cada llamada y no se guarda en el estado.
 
