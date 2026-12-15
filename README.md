@@ -72,6 +72,8 @@ Este proyecto ofrece una única API asíncrona, `AsyncLLMManager`, que:
 │   ├── lcel_chain.py                # Primera cadena LCEL: prompt | modelo | StrOutputParser
 │   ├── agente_clima.py              # LangGraph: ciclo ReAct con ToolNode y memoria con MemorySaver
 │   ├── test_agente_clima.py         # Tests del agente (LLM falso, sin red)
+│   ├── supervisor.py                # LangGraph: patrón Supervisor (salida estructurada + arista condicional)
+│   ├── test_supervisor.py           # Tests del supervisor (decisor falso, sin red)
 │   ├── pinecone_setup.py            # Pinecone: índice serverless, namespace y query
 │   └── ingestion_pipeline.py        # Ingesta por lotes con un índice simulado
 └── tests/
