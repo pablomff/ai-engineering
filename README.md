@@ -58,14 +58,26 @@ Este proyecto ofrece una única API asíncrona, `AsyncLLMManager`, que:
 │   │   ├── evaluate.py              # Recall@5 y Precision@5 sobre el golden set
 │   │   ├── golden_set.json          # 5 preguntas con su documento esperado
 │   │   └── exceptions.py            # Errores propios del pipeline
-│   └── agente/                      # Agente ReAct (LangGraph) con memoria persistente en SQLite
-│       ├── base_datos.py            # Clientes y pedidos simulados, en memoria
-│       ├── herramientas.py          # buscar_cliente, buscar_pedidos, detalle_pedido (@tool)
-│       ├── grafo.py                 # StateGraph + ToolNode + tools_condition, AsyncSqliteSaver, preguntar()
-│       ├── traza.py                 # Mensajes de un turno -> traza ReAct (JSON y texto)
-│       ├── demo.py                  # Escenario de ejemplo o pregunta suelta en un thread_id
-│       ├── exceptions.py            # Errores propios del agente
-│       └── trazas/                  # Traza de una corrida real: traza_ejemplo.json y traza_ejemplo.log
+│   ├── agente/                      # Agente ReAct (LangGraph) con memoria persistente en SQLite
+│   │   ├── base_datos.py            # Clientes y pedidos simulados, en memoria
+│   │   ├── herramientas.py          # buscar_cliente, buscar_pedidos, detalle_pedido (@tool)
+│   │   ├── grafo.py                 # StateGraph + ToolNode + tools_condition, AsyncSqliteSaver, preguntar()
+│   │   ├── traza.py                 # Mensajes de un turno -> traza ReAct (JSON y texto)
+│   │   ├── demo.py                  # Escenario de ejemplo o pregunta suelta en un thread_id
+│   │   ├── exceptions.py            # Errores propios del agente
+│   │   └── trazas/                  # Traza de una corrida real: traza_ejemplo.json y traza_ejemplo.log
+│   └── orquestador/                 # Orquestador multi-agente: supervisor + investigador + analista
+│       ├── state.py                 # EstadoOrquestador: aportes firmados, decisiones y ruta
+│       ├── agents/
+│       │   ├── research_agent.py    # Investigador: buscar_documentacion sobre la base vectorial del RAG
+│       │   ├── analyst_agent.py     # Analista: calcular y evaluar_umbral
+│       │   └── especialista.py      # Ejecución común: instrucción -> Contribucion, techo de pasos
+│       ├── supervisor.py            # Router con salida estructurada, rúbrica y contador de decisiones
+│       ├── sintesis.py              # Respuesta final a partir de los aportes
+│       ├── graph.py                 # StateGraph, arista condicional con Literal, orquestar()
+│       ├── demo.py                  # Consulta de ejemplo y flujo de delegación paso a paso
+│       ├── demo_delegacion.ipynb    # Notebook ejecutado: el flujo de delegación en vivo y la condición de parada
+│       └── exceptions.py            # Errores propios del orquestador
 ├── ejercicios/                      # Scripts independientes, cada uno con su propio docstring
 │   ├── orquestador.py               # asyncio: gather, timeout y Semaphore (solo librería estándar)
 │   ├── test_orquestador.py          # Tests: uv run pytest ejercicios
@@ -83,7 +95,8 @@ Este proyecto ofrece una única API asíncrona, `AsyncLLMManager`, que:
     ├── test_extraccion.py           # Esquema, validación de la salida y cadena del pipeline de extracción
     ├── test_rag.py                  # Ingesta, base vectorial, contrato y cadena del RAG
     ├── test_rag_hibrido.py          # Índice, ingesta, recuperador y métricas del RAG híbrido
-    └── test_agente.py               # Herramientas, ciclo ReAct, recursion_limit, memoria y traza del agente
+    ├── test_agente.py               # Herramientas, ciclo ReAct, recursion_limit, memoria y traza del agente
+    └── test_orquestador_multiagente.py  # Herramientas, estado, grafo, supervisor, refinamiento, límites y notebook del orquestador
 ```
 
 ## Decisiones de diseño
@@ -791,3 +804,192 @@ async with agente_persistente(crear_modelo(), Path("checkpoints/agente.sqlite"))
 | `AgenteConfigError` | Falta `ANTHROPIC_API_KEY` u otra configuración es inválida |
 | `AgenteSinConclusionError` | Se alcanzó el `recursion_limit` sin respuesta. El hilo queda válido para seguir |
 | `AgenteProveedorError` | Falló la llamada a Anthropic después de los reintentos del SDK. Guarda la `LLMError` en `.error` |
+
+## Orquestador multi-agente
+
+El código está en `pipelines/orquestador/`.
+
+Es un prototipo de **Orquestador Multi-Agente de Análisis e Investigación**. Procesa consultas sobre la plataforma ficticia Lumen que necesitan dos especialidades distintas y una síntesis final. Un **supervisor** reparte el trabajo entre dos especialistas, valida lo que entregan y decide cuándo la tarea está completa:
+
+- **Investigador** (`agents/research_agent.py`): busca reglas, umbrales y procedimientos en la base vectorial ChromaDB del [sistema RAG local](#sistema-rag-local), con la herramienta `buscar_documentacion`, y los devuelve con su fuente.
+- **Analista** (`agents/analyst_agent.py`): procesa esos datos con `calcular` (expresiones aritméticas) y `evaluar_umbral` (si un valor supera un umbral y por cuánto).
+- **Síntesis** (`sintesis.py`): redacta la respuesta final a partir de los aportes.
+
+### Diagrama del grafo
+
+Generado con `diagrama_mermaid()` (`graph.get_graph().draw_mermaid()`); un test verifica que este diagrama coincida con el grafo real. Las flechas punteadas son la arista condicional del supervisor.
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	supervisor(supervisor)
+	investigador(investigador)
+	analista(analista)
+	sintesis(sintesis)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> supervisor;
+	analista --> supervisor;
+	investigador --> supervisor;
+	supervisor -.-> analista;
+	supervisor -.-> investigador;
+	supervisor -.-> sintesis;
+	sintesis --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+```
+
+### Cómo correr
+
+```bash
+uv sync
+cp .env.example .env                          # completar ANTHROPIC_API_KEY
+uv run python -m pipelines.rag.ingesta        # una sola vez: indexa data/ en vectorstore/
+uv run pytest tests/test_orquestador_multiagente.py -v   # tests: no usan la red ni la API
+```
+
+```bash
+# Consulta de ejemplo: métricas de un canary contra los criterios de rollback
+uv run python -m pipelines.orquestador.demo
+
+# Una consulta propia
+uv run python -m pipelines.orquestador.demo "¿Qué severidad tiene una caída de 12 puntos en la aprobación de pagos y en cuánto tiempo hay que reconocer la alerta?"
+```
+
+El demo imprime el flujo de delegación paso a paso (cada decisión del supervisor con su evaluación e instrucción, y cada aporte con las herramientas que usó) y después la respuesta final.
+
+### Notebook de demo
+
+[`pipelines/orquestador/demo_delegacion.ipynb`](pipelines/orquestador/demo_delegacion.ipynb) muestra el flujo de delegación con las salidas de una corrida real ya guardadas, así que se puede leer en GitHub sin ejecutarlo:
+
+1. El diagrama del grafo (`draw_mermaid_png`) y los campos del estado con sus reducers.
+2. La consulta de ejemplo seguida en vivo con `astream`: cada decisión del supervisor y cada aporte, a medida que terminan.
+3. Las tablas de quién aportó qué (agente, ronda, herramientas) y de las decisiones del supervisor, y la respuesta final.
+4. La condición de parada: el mismo grafo con `max_decisiones=1`. El supervisor delega una vez, la decisión siguiente es forzada y la síntesis avisa que la respuesta quedó sin validar.
+
+Para volver a ejecutarlo, abrilo en VS Code con el kernel del `.venv` del proyecto (`uv sync` instala `ipykernel`), o desde la terminal:
+
+```bash
+uv run --with nbconvert jupyter nbconvert --to notebook --execute --inplace pipelines/orquestador/demo_delegacion.ipynb
+```
+
+Cada ejecución hace llamadas reales a la API de Anthropic. El diagrama se renderiza con el servicio externo mermaid.ink (solo recibe la estructura del grafo); si no está disponible, el notebook muestra el diagrama en texto Mermaid.
+
+### Por qué una topología jerárquica
+
+La consulta de ejemplo no se resuelve con un camino fijo: hay que **buscar** los criterios de rollback en la documentación y después **calcular** si las métricas del usuario los cumplen. Además, cualquiera de los dos pasos puede salir mal y haber que repetirlo. Se eligió un supervisor central en vez de otras topologías por tres motivos:
+
+- **Frente a una cadena fija** (investigador → analista → fin): la cadena no puede volver atrás. El supervisor puede pedir un refinamiento si un aporte no cumple la rúbrica, o terminar antes si la consulta no necesita a los dos especialistas.
+- **Frente a una red de agentes que se hablan entre sí**: con un solo punto de control, cada decisión queda registrada en un lugar (`decisiones`), la condición de parada es una sola y no hay ciclos entre especialistas difíciles de cortar.
+- **Especialistas simples y acotados**: cada uno tiene su prompt y sus herramientas, y no necesita saber que existe el otro. Agregar un tercer especialista es sumar un nodo y una opción al `Literal`.
+
+### Ejemplo de una corrida real
+
+Consulta: *"Estamos desplegando una versión nueva de servicio-pagos y está en la etapa canary al 5% hace 12 minutos. Sus métricas: tasa de errores 1,3%, latencia p99 de 720 ms y tasa de aprobación de pagos de 94,6%, contra 97,1% de la versión anterior. ¿Tenemos que hacer rollback según la política? ¿Qué criterios se cumplen y por cuánto se pasa o no cada métrica de su umbral?"*
+
+Salida del demo, con los aportes abreviados:
+
+```
+[1] supervisor → investigador
+    Evaluación: No hay aportes todavía: faltan los umbrales y criterios de rollback de la política de despliegues para la etapa canary, con su fuente.
+    Instrucción: Buscá en la política de despliegues de Lumen los criterios de rollback durante la etapa canary al 5%. Necesito los umbrales exactos con su fuente para: tasa de errores, latencia p99 y caída de la tasa de aprobación de pagos [...]
+[2] investigador (ronda 1)
+    usa buscar_documentacion(consulta="criterios de rollback del despliegue canary 5% tasa de errores latencia p99 tasa de aprobación de pagos")
+    usa buscar_documentacion(consulta="duración mínima de observación del canary antes de ampliar el despliegue")
+    Aporte:
+    - Basta con un criterio: rollback inmediato si se cumple alguna condición durante más de 5 minutos [politica-despliegues.md#2].
+    - Tasa de errores: supera el 1% [politica-despliegues.md#2].
+    - Latencia p99: supera los 800 milisegundos [politica-despliegues.md#2].
+    - Tasa de aprobación de pagos: cae más de 2 puntos respecto de la versión anterior [politica-despliegues.md#2]. [...]
+[3] supervisor → analista
+    Evaluación: El investigador documentó con fuente los umbrales [...]. Falta que el analista compare cada métrica contra su umbral y calcule los márgenes.
+    Instrucción: Canary al 5% de servicio-pagos, en curso hace 12 min. Métricas: errores 1,3%, latencia p99 720 ms, aprobación 94,6% (versión anterior 97,1%).
+    Umbrales documentados [politica-despliegues.md#2]: [...] errores >1%, p99 >800 ms, aprobación cae más de 2 puntos [...]
+[4] analista (ronda 1)
+    usa calcular(expresion="97.1 - 94.6")
+    usa evaluar_umbral(metrica="tasa de errores (%)", valor=1.3, operador=">", umbral=1)
+    usa evaluar_umbral(metrica="latencia p99 (ms)", valor=720, operador=">", umbral=800)
+    usa evaluar_umbral(metrica="caída de aprobación (puntos porcentuales)", valor=2.5, operador=">", umbral=2)
+    Aporte:
+    Corresponde rollback de servicio-pagos. Dos de las tres condiciones superan su umbral, y con una sola alcanza. [...]
+[5] supervisor → FINALIZAR
+    Evaluación: Se cumplen todos los criterios: el investigador documentó los umbrales con su fuente, el analista calculó con sus herramientas cada diferencia y comparación usando esos umbrales [...]
+[6] sintesis → respuesta final
+
+Recorrido: supervisor → investigador → supervisor → analista → supervisor → sintesis → fin (validada por el supervisor)
+```
+
+La respuesta final abre con *"Sí, según la política corresponde rollback inmediato de servicio-pagos"*. Sigue una tabla con las tres métricas: errores supera el umbral por 0,3 puntos, p99 queda 80 ms por debajo y la caída de aprobación de 2,5 puntos lo supera por 0,5. Después vienen el comando de rollback y los puntos que no se pueden confirmar con los datos, como que las métricas se hayan sostenido más de 5 minutos.
+
+### Uso
+
+```python
+from pipelines.orquestador.agents.research_agent import crear_retriever_documentacion
+from pipelines.orquestador.graph import crear_modelo, crear_orquestador, orquestar
+
+orquestador = crear_orquestador(crear_modelo(), crear_retriever_documentacion())
+resultado = await orquestar(orquestador, "¿Qué severidad tiene una caída de 12 puntos en la aprobación?")
+print(resultado.respuesta)
+print(resultado.recorrido)        # ["supervisor", "investigador", "supervisor", ..., "sintesis"]
+print(resultado.contribuciones)   # quién aportó qué, con qué instrucción y herramientas
+```
+
+### Componentes
+
+| Componente | Dónde | Qué hace |
+|---|---|---|
+| Estado | `state.py` → `EstadoOrquestador` | Hereda de `MessagesState`. `contribuciones` y `decisiones` se acumulan (`operator.add`); `siguiente` e `instruccion` guardan la última decisión; `tarea_completa` y `limite_alcanzado` dicen cómo terminó el ciclo. |
+| Investigador | `agents/research_agent.py` | Agente ReAct (`create_agent`) con `buscar_documentacion`, que consulta el retriever de ChromaDB del RAG local y devuelve cada fragmento con su fuente (`archivo#número`). |
+| Analista | `agents/analyst_agent.py` | Agente ReAct con `calcular` (evalúa el AST de la expresión: solo números y operadores, sin `eval`) y `evaluar_umbral`. |
+| Ejecución de especialistas | `agents/especialista.py` | Le pasa al especialista la instrucción y el contexto mínimo, y convierte su resultado en una `Contribucion` firmada. Si no converge en 12 pasos, o si su respuesta se cortó por el límite de tokens, el aporte sale marcado como incompleto. |
+| Supervisor | `supervisor.py` | Pide al modelo una `DecisionSupervisor` (`evaluacion`, `siguiente`, `instruccion`) con salida estructurada nativa (`method="json_schema"`). Su prompt tiene la rúbrica de validación. |
+| Síntesis | `sintesis.py` | Redacta la respuesta final solo con los aportes y la agrega a `messages`, firmada como `sintesis`. |
+| Grafo | `graph.py` → `crear_orquestador()` | `StateGraph` con los cuatro nodos, la arista condicional `rutear` (retorno `Literal["investigador", "analista", "sintesis"]`) y las aristas fijas de vuelta al supervisor. |
+| Ejecución | `graph.py` → `orquestar()` | Corre el grafo con `astream`, arma el recorrido y traduce los errores a excepciones propias. |
+
+### Decisiones de diseño
+
+**El estado registra quién aportó qué.** Cada aporte es una `Contribucion` con el agente, la ronda, la instrucción que recibió, las herramientas que usó (con sus argumentos), el resultado y si está completo. Un refinamiento agrega un aporte nuevo en vez de pisar el anterior, así el historial completo queda disponible para el supervisor, la síntesis y el demo.
+
+**Validación con una rúbrica en el prompt del supervisor.** Para elegir `FINALIZAR`, el supervisor tiene que verificar cuatro criterios: *cobertura* (cada pregunta de la consulta tiene un aporte que la responde), *fuentes* (cada regla la aportó el investigador con su fuente), *cálculos* (cada número derivado salió de una herramienta del analista, con los umbrales documentados) y *coherencia* (sin contradicciones). Si un criterio falla, manda a refinar al especialista que corresponde y le dice qué falta. Como evidencia, el supervisor ve en cada aporte las herramientas usadas: un analista que "calculó de cabeza" no tiene llamadas a `calcular` ni a `evaluar_umbral`.
+
+**Condición de parada doble contra el "supervisor infinito".** El contador es el largo de `decisiones`. El supervisor tiene 6 decisiones por consulta (el flujo normal usa 3) y en cada turno ve cuántas le quedan. Cuando se agotan, el código finaliza **sin consultar al modelo**, marca `limite_alcanzado` y la síntesis avisa que la respuesta puede estar incompleta. Además, el grafo compilado lleva un `recursion_limit` como red de seguridad, calculado a partir de su `max_decisiones` (`limite_de_pasos()`): un techo fijo cortaría antes que el contador a un supervisor configurado con más decisiones. Cada especialista tiene también su propio techo de pasos.
+
+**Contexto mínimo para cada especialista.** Los especialistas no reciben el historial del sistema. El investigador recibe solo la instrucción del supervisor. El analista recibe la instrucción y los aportes completos del investigador, pero no sus propios aportes rechazados ni las evaluaciones del supervisor. Por eso el prompt del supervisor exige instrucciones autocontenidas, con los datos de la consulta que el especialista necesite. Su ida y vuelta interno con las herramientas tampoco entra al estado compartido: queda resumido en su `Contribucion`. Así `messages` guarda solo la consulta y la respuesta final.
+
+**Cómo se manejan los conflictos entre agentes.** Las reglas están en el prompt del supervisor:
+
+- *El analista usa un umbral distinto del documentado*: manda la documentación. El supervisor le pide al analista que recalcule con el valor que citó el investigador.
+- *El investigador trae datos contradictorios o incompletos*: el supervisor le pide que los aclare con otra búsqueda antes de pasarle nada al analista.
+- *Un dato no aparece ni después de un refinamiento*: el supervisor no insiste. Finaliza y la síntesis lo informa como faltante, en vez de inventarlo.
+- *Un especialista no converge o su respuesta se cortó por el límite de tokens*: su aporte queda marcado como `INCOMPLETO` y el supervisor decide si reintenta con otra instrucción o cierra. Si la que se corta es la respuesta final, se entrega con una nota que avisa que puede estar incompleta.
+- *La base vectorial falla durante la búsqueda* (por ejemplo, el archivo quedó bloqueado): `buscar_documentacion` lo devuelve como un error con sugerencia, en vez de lanzar la excepción. El investigador lo informa y la síntesis lo reporta como faltante.
+
+En la corrida de ejemplo pasó algo parecido. La política dice "cae más de 2 puntos", sin aclarar si son puntos porcentuales. El investigador lo marcó como ambigüedad, el supervisor le indicó al analista que asumiera puntos porcentuales y la síntesis lo informó entre los puntos sin confirmar.
+
+**Herramientas acotadas por rol.** El investigador no puede calcular y el analista no puede buscar. Así la rúbrica es verificable: un umbral solo puede venir del investigador y un cálculo solo del analista. `calcular` evalúa el árbol sintáctico de la expresión y rechaza todo lo que no sea un número o un operador aritmético (nombres, llamadas, atributos). Así se evita ejecutar código arbitrario sin usar `eval`. También rechaza los resultados complejos, como `(-8) ** 0.5`.
+
+**La síntesis es un nodo aparte.** El supervisor coordina y valida; no redacta. Separar la síntesis mantiene su prompt corto y da un único lugar donde se escribe la respuesta, que además avisa si el ciclo se cortó por el límite.
+
+**`create_agent` y no `create_react_agent`.** La guía sugiere `langgraph.prebuilt.create_react_agent`, que está deprecado desde LangGraph 1.0 y emite un warning. Su reemplazo es `langchain.agents.create_agent`, que arma el mismo ciclo modelo → herramientas → modelo.
+
+**Salida estructurada con `json_schema`.** El método por defecto de `with_structured_output` fuerza una llamada a herramienta, y los modelos actuales de Anthropic no lo soportan (LangChain lo advierte). Con `method="json_schema"`, la API restringe la respuesta al esquema de `DecisionSupervisor`. El esquema usa un `Literal` para `siguiente`, así el modelo no puede inventar un nodo. Un validador exige `instruccion` cuando se delega; si falta, se lanza `DecisionInvalidaError` en vez de mandar a un especialista sin tarea.
+
+**Reutiliza piezas del proyecto.** El investigador consulta la misma base y el mismo retriever del RAG local (mismo modelo de embeddings y la misma verificación de que la base esté indexada con él). El modelo se crea con `crear_chat_anthropic_desde_entorno()` y los errores del SDK se traducen con `traducir_error_anthropic()`. `pipelines/orquestador` no importa nada de `anthropic` (lo verifica un test).
+
+**Logs sin el contenido de los mensajes.** El log registra solo la forma de cada paso: a quién delega el supervisor, el largo de cada instrucción y aporte, y qué herramientas usó cada especialista. El contenido completo queda en el `ResultadoOrquestador` y en la salida del demo.
+
+**Errores propios.** `orquestar` solo lanza subclases de `OrquestadorError`. Cualquier otra excepción es un bug y se propaga tal cual:
+
+| Excepción | Cuándo |
+|---|---|
+| `ConsultaVaciaError` | La consulta está vacía. También es `ValueError` |
+| `OrquestadorConfigError` | Falta `ANTHROPIC_API_KEY`, la base vectorial no está indexada o no se pudo cargar el modelo de embeddings |
+| `DecisionInvalidaError` | El supervisor devolvió una decisión que no cumple el esquema (por ejemplo, delegó sin instrucción) |
+| `OrquestadorSinConclusionError` | Se alcanzó el `recursion_limit` del grafo. No debería pasar: el contador de decisiones corta antes |
+| `OrquestadorProveedorError` | Falló la llamada a Anthropic después de los reintentos del SDK. Guarda la `LLMError` en `.error` |
