@@ -36,6 +36,7 @@ include = ["llm_client*", "pipelines*"]
 [dependency-groups]
 dev = [
     "httpx2>=2.16.0",
+    "ipykernel>=7.4.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
 ]
