@@ -8,6 +8,9 @@ Uso::
     # Una consulta propia
     uv run python -m pipelines.orquestador.demo "¿Qué severidad tiene una caída de 12 puntos en la aprobación de pagos?"
 
+    # Una consulta que pide ejecutar la acción: el demo pausa y pide la aprobación por consola
+    uv run python -m pipelines.orquestador.demo "Canary de servicio-pagos al 5% hace 12 min: errores 1,3%. Si la política lo indica, hacé el rollback."
+
 La consulta de ejemplo obliga a usar los dos especialistas: los criterios de
 rollback están en la documentación (investigador) y decidir si se cumplen
 exige comparar las métricas contra esos umbrales (analista). Después el
@@ -25,10 +28,12 @@ import asyncio
 import json
 import logging
 import sys
+from collections.abc import Awaitable, Callable
 
 from dotenv import load_dotenv
 
 from pipelines.orquestador.agents.research_agent import crear_retriever_documentacion
+from pipelines.orquestador.aprobacion import RespuestaAprobacion
 from pipelines.orquestador.exceptions import OrquestadorConfigError, OrquestadorError
 from pipelines.orquestador.graph import (
     Orquestador,
@@ -36,6 +41,7 @@ from pipelines.orquestador.graph import (
     crear_modelo,
     crear_orquestador,
     orquestar,
+    reanudar,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,9 +85,13 @@ def formatear_flujo(resultado: ResultadoOrquestador) -> str:
             lineas.append(_sangrar(f"Evaluación: {decision['evaluacion']}"))
             if decision["instruccion"]:
                 lineas.append(_sangrar(f"Instrucción: {decision['instruccion']}"))
-        elif nodo in ("investigador", "analista"):
+        elif nodo == "operador":
+            lineas.append(f"[{numero}] operador → prepara la acción y la deja pendiente de aprobación")
+        elif nodo in ("investigador", "analista", "aprobacion_humana"):
             aporte = next(aportes)
-            lineas.append(f"[{numero}] {nodo} (ronda {aporte['ronda']})")
+            # El aporte del operador lo deja la aprobación humana, con el resultado.
+            autor = "aprobacion_humana (operador)" if nodo == "aprobacion_humana" else nodo
+            lineas.append(f"[{numero}] {autor} (ronda {aporte['ronda']})")
             for llamada in aporte["herramientas"]:
                 argumentos = ", ".join(
                     f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in llamada["argumentos"].items()
@@ -90,15 +100,46 @@ def formatear_flujo(resultado: ResultadoOrquestador) -> str:
             lineas.append(_sangrar(f"Aporte:\n{aporte['contenido']}"))
         else:
             lineas.append(f"[{numero}] {nodo} → respuesta final")
+    if resultado.aprobacion_pendiente is not None:
+        lineas.append(f"\nRecorrido: {' → '.join(resultado.recorrido)} → (pausado esperando aprobación humana)")
+        return "\n".join(lineas)
     estado = "validada por el supervisor" if resultado.tarea_completa else "sin validar: se alcanzó el límite de decisiones"
     lineas.append(f"\nRecorrido: {' → '.join([*resultado.recorrido, 'fin'])} ({estado})")
     return "\n".join(lineas)
 
 
-async def ejecutar(orquestador: Orquestador, consulta: str) -> int:
-    """Corre la consulta, imprime el flujo y la respuesta, y devuelve el código de salida."""
+Aprobador = Callable[[dict[str, object]], Awaitable[RespuestaAprobacion]]
+"""Quién decide una aprobación pendiente: la consola en el demo, una función falsa en los tests."""
+
+
+async def preguntar_por_consola(solicitud: dict[str, object]) -> RespuestaAprobacion:
+    """Muestra la acción pendiente y pide la decisión por la entrada estándar.
+
+    ``input()`` bloquea, así que corre en un hilo aparte para no frenar el
+    event loop mientras se espera al humano.
+    """
+    print("\n===== Aprobación humana requerida =====")
+    print(json.dumps(solicitud, ensure_ascii=False, indent=2))
+    texto = await asyncio.to_thread(input, "¿Aprobás la acción? [s/N]: ")
+    aprobado = texto.strip().lower() in ("s", "si", "sí")
+    comentario = await asyncio.to_thread(input, "Comentario (opcional): ")
+    return RespuestaAprobacion(aprobado=aprobado, comentario=comentario.strip())
+
+
+async def ejecutar(
+    orquestador: Orquestador, consulta: str, aprobador: Aprobador = preguntar_por_consola
+) -> int:
+    """Corre la consulta, imprime el flujo y la respuesta, y devuelve el código de salida.
+
+    Si el equipo llega a una acción crítica, le pide la decisión al
+    ``aprobador`` y reanuda la ejecución con ella.
+    """
     try:
         resultado = await orquestar(orquestador, consulta)
+        while resultado.aprobacion_pendiente is not None:
+            print(formatear_flujo(resultado))
+            respuesta = await aprobador(resultado.aprobacion_pendiente)
+            resultado = await reanudar(orquestador, resultado.thread_id, respuesta)
     except OrquestadorError as exc:
         # Cualquier otra excepción es un bug y se propaga con su traceback.
         print(f"ERROR ({type(exc).__name__}): {exc}", file=sys.stderr)

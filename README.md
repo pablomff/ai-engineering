@@ -21,6 +21,8 @@ Este proyecto ofrece una única API asíncrona, `AsyncLLMManager`, que:
 ├── main.py                          # Script de validación: prueba modo normal y streaming
 ├── pyproject.toml                   # Dependencias y configuración de pytest
 ├── uv.lock                          # Versiones exactas de las dependencias
+├── requirements.txt                 # Dependencias exportadas de uv.lock (uv export), para pip
+├── docker-compose.yml               # (Opcional) Redis + Phoenix en contenedores
 ├── .env.example                     # Plantilla de variables de entorno
 ├── .gitignore                       # Archivos que no se suben (.env, .venv, cachés)
 ├── llm_client/
@@ -66,18 +68,31 @@ Este proyecto ofrece una única API asíncrona, `AsyncLLMManager`, que:
 │   │   ├── demo.py                  # Escenario de ejemplo o pregunta suelta en un thread_id
 │   │   ├── exceptions.py            # Errores propios del agente
 │   │   └── trazas/                  # Traza de una corrida real: traza_ejemplo.json y traza_ejemplo.log
-│   └── orquestador/                 # Orquestador multi-agente: supervisor + investigador + analista
+│   └── orquestador/                 # Orquestador multi-agente: supervisor + investigador + analista + operador
 │       ├── state.py                 # EstadoOrquestador: aportes firmados, decisiones y ruta
 │       ├── agents/
 │       │   ├── research_agent.py    # Investigador: buscar_documentacion sobre la base vectorial del RAG
 │       │   ├── analyst_agent.py     # Analista: calcular y evaluar_umbral
+│       │   ├── operator_agent.py    # Operador: propone el rollback (salida estructurada) y ejecutar_rollback simulado
 │       │   └── especialista.py      # Ejecución común: instrucción -> Contribucion, techo de pasos
+│       ├── aprobacion.py            # Nodo aprobacion_humana: interrupt() antes de la acción crítica
 │       ├── supervisor.py            # Router con salida estructurada, rúbrica y contador de decisiones
 │       ├── sintesis.py              # Respuesta final a partir de los aportes
 │       ├── graph.py                 # StateGraph, arista condicional con Literal, orquestar()
 │       ├── demo.py                  # Consulta de ejemplo y flujo de delegación paso a paso
 │       ├── demo_delegacion.ipynb    # Notebook ejecutado: el flujo de delegación en vivo y la condición de parada
 │       └── exceptions.py            # Errores propios del orquestador
+├── app/                             # API de producción del orquestador (FastAPI + Redis + Phoenix)
+│   ├── main.py                      # FastAPI: POST /tasks, GET /tasks/{id}, GET /health
+│   ├── jobs.py                      # Estado de los jobs y cola de trabajo en Redis
+│   ├── worker.py                    # Ejecuta los jobs en segundo plano; FAILED ante una excepción
+│   ├── graph.py                     # El orquestador con checkpoints en Redis (AsyncRedisSaver)
+│   ├── hitl.py                      # POST /tasks/{id}/approve: aprobación humana
+│   ├── observability.py             # Trazas a Arize Phoenix con OpenInference
+│   └── config.py                    # Configuración leída del entorno
+├── scripts/
+│   └── prueba_carga.py              # 5 peticiones concurrentes contra la API, con latencias p50/p95
+├── screenshots/                     # Capturas del dashboard de Phoenix (trazas, costo, latencia p95)
 ├── ejercicios/                      # Scripts independientes, cada uno con su propio docstring
 │   ├── orquestador.py               # asyncio: gather, timeout y Semaphore (solo librería estándar)
 │   ├── test_orquestador.py          # Tests: uv run pytest ejercicios
@@ -96,7 +111,9 @@ Este proyecto ofrece una única API asíncrona, `AsyncLLMManager`, que:
     ├── test_rag.py                  # Ingesta, base vectorial, contrato y cadena del RAG
     ├── test_rag_hibrido.py          # Índice, ingesta, recuperador y métricas del RAG híbrido
     ├── test_agente.py               # Herramientas, ciclo ReAct, recursion_limit, memoria y traza del agente
-    └── test_orquestador_multiagente.py  # Herramientas, estado, grafo, supervisor, refinamiento, límites y notebook del orquestador
+    ├── test_orquestador_multiagente.py  # Herramientas, estado, grafo, supervisor, HITL, límites y notebook del orquestador
+    ├── falsos_orquestador.py        # Modelo y retriever falsos del orquestador, compartidos por los tests
+    └── test_api.py                  # Jobs en Redis, worker, endpoints, aprobación humana e integración con Redis
 ```
 
 ## Decisiones de diseño
@@ -809,11 +826,13 @@ async with agente_persistente(crear_modelo(), Path("checkpoints/agente.sqlite"))
 
 El código está en `pipelines/orquestador/`.
 
-Es un prototipo de **Orquestador Multi-Agente de Análisis e Investigación**. Procesa consultas sobre la plataforma ficticia Lumen que necesitan dos especialidades distintas y una síntesis final. Un **supervisor** reparte el trabajo entre dos especialistas, valida lo que entregan y decide cuándo la tarea está completa:
+Es un prototipo de **Orquestador Multi-Agente de Análisis e Investigación**. Procesa consultas sobre la plataforma ficticia Lumen que necesitan dos especialidades distintas y una síntesis final. Un **supervisor** reparte el trabajo entre los especialistas, valida lo que entregan y decide cuándo la tarea está completa:
 
 - **Investigador** (`agents/research_agent.py`): busca reglas, umbrales y procedimientos en la base vectorial ChromaDB del [sistema RAG local](#sistema-rag-local), con la herramienta `buscar_documentacion`, y los devuelve con su fuente.
 - **Analista** (`agents/analyst_agent.py`): procesa esos datos con `calcular` (expresiones aritméticas) y `evaluar_umbral` (si un valor supera un umbral y por cuánto).
 - **Síntesis** (`sintesis.py`): redacta la respuesta final a partir de los aportes.
+
+Para la [API de producción](#api-de-producción-y-monitoreo) se sumó un tercer especialista, el **operador** (`agents/operator_agent.py`), que ejecuta acciones con efectos secundarios: hoy, el rollback de un servicio. Su acción pasa siempre por el nodo `aprobacion_humana` (`aprobacion.py`), que pausa el grafo con `interrupt()` hasta que un humano la apruebe o la rechace. El supervisor solo delega en él si el usuario pidió ejecutar la acción y los otros especialistas confirmaron que corresponde.
 
 ### Diagrama del grafo
 
@@ -830,13 +849,18 @@ graph TD;
 	supervisor(supervisor)
 	investigador(investigador)
 	analista(analista)
+	operador(operador)
+	aprobacion_humana(aprobacion_humana)
 	sintesis(sintesis)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> supervisor;
 	analista --> supervisor;
+	aprobacion_humana --> supervisor;
 	investigador --> supervisor;
+	operador --> aprobacion_humana;
 	supervisor -.-> analista;
 	supervisor -.-> investigador;
+	supervisor -.-> operador;
 	supervisor -.-> sintesis;
 	sintesis --> __end__;
 	classDef default fill:#f2f0ff,line-height:1.2
@@ -948,9 +972,11 @@ print(resultado.contribuciones)   # quién aportó qué, con qué instrucción y
 | Analista | `agents/analyst_agent.py` | Agente ReAct con `calcular` (evalúa el AST de la expresión: solo números y operadores, sin `eval`) y `evaluar_umbral`. |
 | Ejecución de especialistas | `agents/especialista.py` | Le pasa al especialista la instrucción y el contexto mínimo, y convierte su resultado en una `Contribucion` firmada. Si no converge en 12 pasos, o si su respuesta se cortó por el límite de tokens, el aporte sale marcado como incompleto. |
 | Supervisor | `supervisor.py` | Pide al modelo una `DecisionSupervisor` (`evaluacion`, `siguiente`, `instruccion`) con salida estructurada nativa (`method="json_schema"`). Su prompt tiene la rúbrica de validación. |
+| Operador | `agents/operator_agent.py` | Convierte la instrucción del supervisor en una `AccionPropuesta` (servicio y motivo) con salida estructurada. No ejecuta nada. |
+| Aprobación humana | `aprobacion.py` | Pausa con `interrupt()` mostrando la acción exacta. Al reanudar, si se aprobó llama a `ejecutar_rollback` (simulado) y deja el resultado como aporte del operador. |
 | Síntesis | `sintesis.py` | Redacta la respuesta final solo con los aportes y la agrega a `messages`, firmada como `sintesis`. |
-| Grafo | `graph.py` → `crear_orquestador()` | `StateGraph` con los cuatro nodos, la arista condicional `rutear` (retorno `Literal["investigador", "analista", "sintesis"]`) y las aristas fijas de vuelta al supervisor. |
-| Ejecución | `graph.py` → `orquestar()` | Corre el grafo con `astream`, arma el recorrido y traduce los errores a excepciones propias. |
+| Grafo | `graph.py` → `crear_orquestador()` | `StateGraph` con los seis nodos, la arista condicional `rutear` (retorno `Literal["investigador", "analista", "operador", "sintesis"]`) y las aristas fijas de vuelta al supervisor. Se compila con un checkpointer (en memoria por defecto, Redis en la API). |
+| Ejecución | `graph.py` → `orquestar()` y `reanudar()` | Corren el grafo con un `thread_id`, arman el resultado desde el checkpoint (con la aprobación pendiente, si quedó una pausa) y traducen los errores a excepciones propias. |
 
 ### Decisiones de diseño
 
@@ -993,3 +1019,181 @@ En la corrida de ejemplo pasó algo parecido. La política dice "cae más de 2 p
 | `DecisionInvalidaError` | El supervisor devolvió una decisión que no cumple el esquema (por ejemplo, delegó sin instrucción) |
 | `OrquestadorSinConclusionError` | Se alcanzó el `recursion_limit` del grafo. No debería pasar: el contador de decisiones corta antes |
 | `OrquestadorProveedorError` | Falló la llamada a Anthropic después de los reintentos del SDK. Guarda la `LLMError` en `.error` |
+| `SinAprobacionPendienteError` | Se llamó a `reanudar` sobre un hilo que no está pausado esperando aprobación |
+| `AprobacionInvalidaError` | La reanudación trajo una respuesta que no cumple `RespuestaAprobacion`. También es `ValueError` |
+
+## API de producción y monitoreo
+
+El código está en `app/`.
+
+Expone el [orquestador multi-agente](#orquestador-multi-agente) como una API REST asíncrona con FastAPI:
+
+- **Endpoints asíncronos.** `POST /tasks` no ejecuta el agente: crea el job, lo encola y responde `202` con el `job_id` al instante. Un worker lo procesa en segundo plano.
+- **Estado en Redis.** Ahí viven el estado de cada job, la cola de trabajo y los checkpoints de LangGraph (`AsyncRedisSaver`).
+- **Observabilidad.** Cada ejecución manda sus trazas a Arize Phoenix: cada nodo, cada herramienta y cada llamada a Claude, con tokens, latencia y costo.
+- **Human-in-the-loop.** El rollback es una acción con efectos secundarios: el grafo se pausa antes de ejecutarlo y espera `POST /tasks/{id}/approve`.
+
+```
+cliente ──POST /tasks──> API ──LPUSH──> Redis (job + cola) <──BRPOP── worker ──> orquestador
+        <──202 job_id──                                                   │  checkpoints en Redis
+cliente ──GET /tasks/{id}──> API ──GET──> Redis                           └──> trazas a Phoenix
+```
+
+### Cómo levantarlo
+
+Necesita Redis con los módulos de búsqueda y JSON (Redis 8 los trae), Phoenix y la base vectorial del RAG local.
+
+```bash
+# 1. Redis 8 (Homebrew; la fórmula incluye los módulos)
+brew install redis && brew services start redis
+redis-cli MODULE LIST | grep -E "search|ReJSON"    # deben aparecer los dos
+
+# 2. Phoenix local, en otra terminal (interfaz en http://localhost:6006)
+uvx --python 3.12 --from arize-phoenix phoenix serve
+
+# 3. Dependencias, variables de entorno y la base vectorial
+uv sync
+cp .env.example .env                                # completar ANTHROPIC_API_KEY
+uv run python -m pipelines.rag.ingesta              # una sola vez
+
+# 4. La API, con el worker embebido (WORKER_EMBEBIDO=true, por defecto)
+uv run uvicorn app.main:app --port 8000
+```
+
+Como alternativa a los pasos 1 y 2, `docker compose up -d` levanta Redis 8 y Phoenix en contenedores.
+
+Para correr el worker como **proceso aparte**, poné `WORKER_EMBEBIDO=false` en el `.env` y levantalo en otra terminal con `uv run python -m app.worker`. Se pueden levantar varios workers: la cola y los checkpoints están en Redis.
+
+Con pip en lugar de uv: `pip install -r requirements.txt`. El archivo se genera desde `uv.lock` con `uv export --format requirements-txt --no-hashes --no-dev --no-emit-project -o requirements.txt`.
+
+### Endpoints
+
+| Método y ruta | Qué hace | Respuestas |
+|---|---|---|
+| `POST /tasks` | Crea el job con `{"consulta": "..."}` y lo encola | `202` con `job_id`, `estado` y `url_estado`; `422` si la consulta está vacía o supera 4000 caracteres |
+| `GET /tasks/{job_id}` | Estado del job y, al terminar, `resultado` (respuesta, recorrido, decisiones y contribuciones) o `error` | `200`; `404` si no existe |
+| `POST /tasks/{job_id}/approve` | Decisión humana `{"aprobado": true/false, "comentario": "..."}` sobre la acción pendiente | `202`; `404`; `409` si el job no espera aprobación o ya se aprobó |
+| `GET /health` | Si Redis responde | `200` o `503` |
+
+La documentación interactiva queda en `http://localhost:8000/docs`; la raíz `http://localhost:8000/` redirige ahí.
+
+Estados de un job: `PENDING` → `RUNNING` → `COMPLETED` o `FAILED`. Si el equipo llega a una acción crítica, pasa por `WAITING_APPROVAL` y, después del `approve`, vuelve a `PENDING` y `RUNNING` hasta terminar.
+
+### Ejemplo con aprobación humana
+
+```bash
+# 1. Una consulta que pide ejecutar la acción
+curl -s -X POST localhost:8000/tasks -H 'Content-Type: application/json' \
+  -d '{"consulta": "El canary de servicio-pagos al 5% lleva 12 minutos con tasa de errores de 1,3% y aprobación de 94,6% contra 97,1% de la versión anterior. Si la política indica rollback, ejecutalo."}'
+# -> {"job_id": "eb1afb8e-...", "estado": "PENDING", "url_estado": "/tasks/eb1afb8e-..."}
+
+# 2. Consultar hasta que quede en WAITING_APPROVAL: aprobacion_pendiente trae la acción exacta
+curl -s localhost:8000/tasks/eb1afb8e-...
+# -> "estado": "WAITING_APPROVAL",
+#    "aprobacion_pendiente": {"tipo": "aprobacion_requerida",
+#      "accion": {"tipo": "rollback", "servicio": "servicio-pagos", "motivo": "<por qué corresponde, según la política y los cálculos>"}, ...}
+
+# 3. Aprobar (o rechazar con "aprobado": false)
+curl -s -X POST localhost:8000/tasks/eb1afb8e-.../approve -H 'Content-Type: application/json' \
+  -d '{"aprobado": true, "comentario": "Aprobado por guardia primaria."}'
+# -> {"job_id": "eb1afb8e-...", "estado": "PENDING", "aprobado": true}
+
+# 4. El worker reanuda desde el checkpoint en Redis y termina
+curl -s localhost:8000/tasks/eb1afb8e-...
+# -> "estado": "COMPLETED", recorrido: supervisor -> investigador -> supervisor -> analista -> supervisor
+#    -> operador -> aprobacion_humana -> supervisor -> sintesis
+```
+
+En esa corrida real, el supervisor primero confirmó con el investigador y el analista que correspondía el rollback, y recién después delegó en el operador. Una segunda aprobación sobre el mismo job devolvió `409`.
+
+### Prueba de carga y métricas
+
+Con la API y Phoenix levantados:
+
+```bash
+uv run python scripts/prueba_carga.py
+```
+
+Manda 5 consultas distintas a la vez (sin pedir acciones, para que ningún job quede esperando aprobación), espera a que terminen y muestra la latencia de punta a punta de cada una. Resultado de una corrida real:
+
+```
+job_id                                 estado            segundos
+f0af2545-2964-4151-8339-660fc5f663db   COMPLETED             44.3
+26d0e976-d744-472f-ac6c-d1bc357e7696   COMPLETED             35.2
+536e39d4-6132-4db6-b854-6920b2e389f6   COMPLETED             33.2
+85a2c2b3-1f7a-46c8-91fb-8660cb34c306   COMPLETED             43.3
+3d0011fb-e9ef-49e1-bee4-1b013949c0ba   COMPLETED             31.2
+
+5 peticiones concurrentes en 44.3 s
+Latencia de punta a punta: p50 35.2 s · p95 44.3 s
+```
+
+Los 5 jobs corrieron en paralelo: el total (44,3 s) es lo que tardó el más lento, no la suma.
+
+Phoenix calculó, para esa misma corrida (proyecto `orquestador-lumen`):
+
+| Métrica | Valor |
+|---|---|
+| Trazas | 5 (una por job) |
+| Tokens | 161.309 (142.757 de entrada y 18.552 de salida) |
+| Costo total | USD 0,94 (0,57 de entrada y 0,37 de salida) |
+| Costo por ejecución | USD 0,19 en promedio |
+| Latencia p50 / p95 | 34,9 s / 43,7 s |
+
+Phoenix calcula el costo solo, a partir de los tokens y del modelo (`claude-opus-5-5`). Conviene revisar en su configuración de modelos que el precio que aplica coincida con el vigente de Anthropic. Las capturas del dashboard están en [`screenshots/`](screenshots/).
+
+**Lectura del dashboard.** Dónde se van los tokens, por nodo del grafo:
+
+| Nodo | Tokens | Llamadas al modelo |
+|---|---|---|
+| investigador | 53.524 (33%) | 11 |
+| supervisor | 51.726 (32%) | 15 |
+| analista | 39.570 (25%) | 12 |
+| sintesis | 16.489 (10%) | 5 |
+
+- **El investigador es el que más tokens consume.** Cada búsqueda devuelve 4 fragmentos de documentación, que vuelven a entrar al modelo en la llamada siguiente.
+- **El supervisor le sigue de cerca** aunque escribe poco: decide 3 veces por consulta, y cada vez relee la consulta y todos los aportes. Casi todos sus tokens son de entrada.
+- **La latencia se concentra en los especialistas.** El investigador tarda unos 21 s por job y el analista unos 17 s; son agentes ReAct con varias llamadas al modelo en serie. Cada decisión del supervisor tarda entre 2 y 5 s, y la síntesis unos 7 s.
+- **Las trazas de cada job se agrupan en una sesión.** El `session.id` es el `job_id`, así que una consulta pausada para aprobación humana aparece con sus dos trazas: la que se pausa y la que reanuda.
+
+### Configuración
+
+Variables nuevas en `.env.example`, además de las del modelo:
+
+| Variable | Por defecto | Qué controla |
+|---|---|---|
+| `REDIS_URL` | `redis://localhost:6379/0` | Redis para jobs, cola y checkpoints |
+| `WORKER_EMBEBIDO` | `true` | Si la API corre el worker en su propio proceso |
+| `WORKER_CONCURRENCIA` | `5` | Jobs simultáneos por worker |
+| `JOB_TTL_SEGUNDOS` | `604800` (7 días) | Cuánto viven en Redis los jobs y sus checkpoints |
+| `PHOENIX_HABILITADO` | `true` | Si se envían trazas |
+| `PHOENIX_COLLECTOR_ENDPOINT` | `http://localhost:6006/v1/traces` | Dónde recibe trazas Phoenix |
+| `PHOENIX_PROJECT_NAME` | `orquestador-lumen` | Proyecto de Phoenix donde quedan las trazas |
+
+### Decisiones de diseño
+
+**Una cola en Redis, no `BackgroundTasks` de FastAPI.** `BackgroundTasks` corre la tarea dentro del proceso de la API: si se reinicia, el trabajo se pierde. Con una lista de Redis (`LPUSH`/`BRPOP`), la API solo encola, y el worker puede ser el mismo proceso o uno aparte, sin cambiar código. El job se guarda y se encola en una sola transacción, para que no quede un job en `PENDING` que nadie va a procesar.
+
+**El worker nunca deja a un cliente esperando para siempre.** Cualquier excepción durante la ejecución pasa el job a `FAILED`. Si es un error esperable del agente (`OrquestadorError`), el mensaje se guarda en `error`. Si es un bug, el detalle va al log y el cliente recibe solo `Error interno (TipoDeError)`, sin datos internos.
+
+**Concurrencia acotada.** El worker procesa hasta `WORKER_CONCURRENCIA` jobs a la vez con un semáforo. El semáforo se toma **antes** de sacar un mensaje de la cola: si está lleno, los mensajes esperan en Redis, donde otro worker podría tomarlos, en vez de acumularse en memoria.
+
+**Nada bloquea el event loop.** Los endpoints usan el cliente async de Redis, el orquestador es async de punta a punta, y lo bloqueante (cargar el modelo de embeddings y abrir ChromaDB) se hace una vez al arrancar, con `asyncio.to_thread`.
+
+**La pausa vive en el checkpointer, no en el proceso.** `interrupt()` guarda el estado del grafo en Redis con el `job_id` como `thread_id`. La reanudación puede hacerla cualquier worker, incluso después de un reinicio: lo verifica un test de integración contra el Redis real, que pausa con un orquestador y reanuda con otro.
+
+**El humano aprueba la acción exacta.** El operador no es un agente ReAct: propone la acción con salida estructurada y no la ejecuta. El nodo de aprobación ejecuta exactamente esa acción. Si el modelo pudiera llamar a la herramienta por su cuenta, los argumentos ejecutados podrían diferir de los aprobados.
+
+**Una aprobación, una sola reanudación.** `POST /approve` toma un candado en Redis (`SET NX`). Si llegan dos aprobaciones a la vez, solo una reanuda el grafo y la otra recibe `409`. El worker libera el candado cuando el grafo vuelve a pausarse.
+
+**El recorrido vive en el estado del grafo.** Cada nodo agrega su nombre a `recorrido` al terminar, así el resultado final de un job pausado y reanudado muestra el recorrido completo, aunque cada mitad la haya corrido un proceso distinto.
+
+**Todo en Redis vence.** Jobs y checkpoints tienen el mismo TTL (`JOB_TTL_SEGUNDOS`), para que Redis no crezca sin límite y no queden checkpoints huérfanos.
+
+**Apagado ordenado.** El worker como proceso aparte atiende SIGTERM (el que mandan `docker stop` y los gestores de procesos) y Ctrl+C: deja de tomar mensajes y espera a que terminen los jobs en curso. Con el worker embebido, lo mismo pasa al apagar la API.
+
+**Observabilidad en dos capas.** `LangChainInstrumentor` de OpenInference instrumenta todo LangChain y LangGraph, sin tocar el orquestador: nodos, agentes, herramientas y llamadas a Claude con sus tokens. Encima, el worker envuelve cada job en un span propio (`job.ejecutar` o `job.reanudar`) con el `job_id` como sesión. Phoenix corre local y las trazas no salen de la máquina. Las trazas incluyen el contenido de las consultas, pero no las API keys (se verificó sobre las trazas de la prueba de carga).
+
+**Python 3.12, compatible con 3.11.** La consigna pide Python 3.12+. El proyecto se desarrolla con 3.12 (`.python-version`) y mantiene la compatibilidad con 3.11 que exige el resto del repo; los tests corren con las dos versiones.
+
+**Limitación conocida.** Si un worker muere de golpe (por ejemplo, `kill -9` o un corte de luz) con jobs en curso, esos jobs quedan en `RUNNING`: el mensaje ya salió de la cola. Resolverlo requiere una cola confiable (por ejemplo, `BLMOVE` a una lista de "en proceso" y un reaper que reencole los vencidos), que queda fuera del alcance de esta etapa.

@@ -56,12 +56,22 @@ reglas, umbrales y procedimientos con su fuente. No hace cálculos.
 - analista: hace cálculos y compara valores contra umbrales con sus \
 herramientas. NO tiene acceso a la documentación: solo recibe tu instrucción \
 y los aportes del investigador.
+- operador: ejecuta acciones operativas sobre la plataforma; hoy, solo el \
+rollback de un servicio. Es una acción crítica: antes de ejecutarse, un \
+humano la aprueba o la rechaza. Solo recibe tu instrucción, que tiene que \
+nombrar el servicio y el motivo con los datos que lo justifican.
+
+Cuándo delegar en el operador: SOLO si el usuario pidió explícitamente \
+ejecutar la acción (por ejemplo, "si corresponde, hacé el rollback") Y los \
+aportes del investigador y del analista ya confirmaron que corresponde según \
+la política. Nunca ejecutes una acción por iniciativa propia. Si un humano \
+rechazó la acción, no la vuelvas a pedir: elegí FINALIZAR.
 
 En cada turno recibís la consulta del usuario y los aportes hechos hasta \
 ahora, cada uno firmado por su autor. Respondé con:
 - evaluacion: una o dos frases sobre el estado de la tarea según la rúbrica \
 (qué falta, o por qué ya está completa).
-- siguiente: "investigador", "analista" o "FINALIZAR".
+- siguiente: "investigador", "analista", "operador" o "FINALIZAR".
 - instruccion: la tarea concreta para el especialista elegido. Tiene que ser \
 autocontenida, porque el especialista NO ve la consulta del usuario: incluí \
 los datos que necesite (por ejemplo, las métricas observadas, con sus \
@@ -76,6 +86,8 @@ investigador, citando su fuente.
 umbrales) lo calculó el analista con sus herramientas, usando los umbrales \
 que documentó el investigador.
 4. Coherencia: no hay contradicciones entre los aportes ni con la consulta.
+5. Acciones: si el usuario pidió ejecutar una acción y corresponde, hay un \
+aporte del operador que dice si se ejecutó o si un humano la rechazó.
 Si un criterio falla, mandá a refinar al especialista que corresponde.
 
 Conflictos entre agentes:
@@ -102,7 +114,10 @@ class DecisionSupervisor(BaseModel):
         description="Una o dos frases: qué falta según la rúbrica, o por qué la tarea está completa."
     )
     siguiente: OpcionSupervisor = Field(
-        description='A quién delegar: "investigador", "analista", o "FINALIZAR" si la rúbrica se cumple.'
+        description=(
+            'A quién delegar: "investigador", "analista", "operador" (acciones, con aprobación '
+            'humana), o "FINALIZAR" si la rúbrica se cumple.'
+        )
     )
     instruccion: str = Field(
         default="",
