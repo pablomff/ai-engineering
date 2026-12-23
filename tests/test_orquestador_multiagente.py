@@ -23,28 +23,31 @@ import pytest
 from chromadb.errors import ChromaError
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
-from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.outputs import ChatResult
 from langchain_core.retrievers import BaseRetriever
-from langchain_core.runnables import Runnable
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import MessagesState
-from pydantic import Field
+from langgraph.types import Command
 
 from pipelines.orquestador import demo
-from pipelines.orquestador.agents import especialista, research_agent
+from pipelines.orquestador.agents import especialista, operator_agent, research_agent
 from pipelines.orquestador.agents.analyst_agent import calcular, evaluar_umbral
 from pipelines.orquestador.agents.especialista import SIN_CONCLUSION
 from pipelines.orquestador.agents.research_agent import (
     crear_herramienta_busqueda,
     crear_retriever_documentacion,
 )
+from pipelines.orquestador.aprobacion import SIN_ACCION, RespuestaAprobacion
 from pipelines.orquestador.exceptions import (
+    AprobacionInvalidaError,
     ConsultaVaciaError,
     DecisionInvalidaError,
     OrquestadorConfigError,
     OrquestadorProveedorError,
+    SinAprobacionPendienteError,
 )
 from pipelines.orquestador.graph import (
     Orquestador,
@@ -54,11 +57,15 @@ from pipelines.orquestador.graph import (
     diagrama_mermaid,
     limite_de_pasos,
     orquestar,
+    reanudar,
     rutear,
 )
 from pipelines.orquestador.sintesis import AVISO_LIMITE, NOTA_TRUNCADA
 from pipelines.orquestador.state import Contribucion, Destino, EstadoOrquestador
+from pipelines.orquestador.supervisor import SISTEMA as SISTEMA_SUPERVISOR
 from pipelines.orquestador.supervisor import DecisionSupervisor
+from tests.falsos_orquestador import ModeloFalso, RetrieverFalso, decide, pide, propone, responde
+
 
 RAIZ = Path(__file__).parent.parent
 CONSULTA = "Canary con tasa de errores 1,3% y aprobación 94,6% contra 97,1%. ¿Hay que hacer rollback?"
@@ -72,75 +79,6 @@ DOCUMENTOS = [
         metadata={"archivo": "politica-despliegues.md", "fragmento": 5},
     ),
 ]
-
-
-class ModeloFalso(BaseChatModel):
-    """Chat model con respuestas guionadas que registra lo que recibe.
-
-    ``bind_tools`` devuelve el mismo modelo, así lo pueden usar tanto
-    ``create_agent`` (especialistas) como ``with_structured_output``
-    (supervisor), que por debajo también vincula una herramienta. Si
-    ``repetir_ultima`` es verdadero, al quedar una sola respuesta la repite
-    siempre (con ids de llamada nuevos): simula un agente que no converge.
-    """
-
-    respuestas: list[AIMessage]
-    repetir_ultima: bool = False
-    llamadas: list[list[BaseMessage]] = Field(default_factory=list)
-
-    @property
-    def _llm_type(self) -> str:
-        """Identificador del modelo, requerido por ``BaseChatModel``."""
-        return "falso"
-
-    def _generate(self, messages: list[BaseMessage], *args: object, **kwargs: object) -> ChatResult:
-        """Registra los mensajes recibidos y devuelve la próxima respuesta del guion."""
-        self.llamadas.append(list(messages))
-        if self.repetir_ultima and len(self.respuestas) == 1:
-            molde = self.respuestas[0]
-            llamadas = [{**tc, "id": f"{tc['id']}-{len(self.llamadas)}"} for tc in molde.tool_calls]
-            respuesta = AIMessage(content=molde.content, tool_calls=llamadas)
-        else:
-            respuesta = self.respuestas.pop(0)
-        return ChatResult(generations=[ChatGeneration(message=respuesta)])
-
-    def bind_tools(  # type: ignore[override]
-        self, tools: Sequence[object], **kwargs: object
-    ) -> Runnable[object, BaseMessage]:
-        """Devuelve el mismo modelo: las herramientas solo importan al modelo real."""
-        return self
-
-
-class RetrieverFalso(BaseRetriever):
-    """Retriever que devuelve siempre los mismos documentos y anota las consultas."""
-
-    documentos: list[Document]
-    consultas: list[str] = Field(default_factory=list)
-
-    def _get_relevant_documents(
-        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
-    ) -> list[Document]:
-        """Anota la consulta y devuelve los documentos fijos."""
-        self.consultas.append(query)
-        return list(self.documentos)
-
-
-def decide(siguiente: str, instruccion: str = "", evaluacion: str = "Evaluación.") -> AIMessage:
-    """Arma la respuesta del supervisor: una llamada a la herramienta ``DecisionSupervisor``."""
-    argumentos = {"evaluacion": evaluacion, "siguiente": siguiente, "instruccion": instruccion}
-    return AIMessage(
-        content="", tool_calls=[{"name": "DecisionSupervisor", "args": argumentos, "id": f"d-{siguiente}"}]
-    )
-
-
-def pide(herramienta: str, id_llamada: str, **argumentos: object) -> AIMessage:
-    """Arma un ``AIMessage`` en el que un especialista pide una herramienta."""
-    return AIMessage(content="", tool_calls=[{"name": herramienta, "args": argumentos, "id": id_llamada}])
-
-
-def responde(texto: str) -> AIMessage:
-    """Arma un ``AIMessage`` final, sin llamadas a herramientas."""
-    return AIMessage(content=texto)
 
 
 def guion_completo() -> list[AIMessage]:
@@ -285,7 +223,7 @@ def test_el_estado_hereda_de_messages_state_y_acumula_aportes_y_decisiones() -> 
 
 def test_rutear_devuelve_un_literal_con_los_nodos_destino() -> None:
     assert get_type_hints(rutear)["return"] is Destino
-    assert set(get_args(Destino)) == {"investigador", "analista", "sintesis"}
+    assert set(get_args(Destino)) == {"investigador", "analista", "operador", "sintesis"}
 
 
 def test_el_grafo_es_jerarquico_con_el_supervisor_como_router(armar: Armar) -> None:
@@ -336,7 +274,8 @@ async def test_flujo_completo_investigador_analista_y_sintesis(armar: Armar) -> 
 async def test_la_respuesta_final_queda_en_messages_firmada_por_la_sintesis(armar: Armar) -> None:
     orquestador, _, _ = armar(*guion_completo())
 
-    final = await orquestador.ainvoke({"messages": [HumanMessage(CONSULTA)]})
+    config: RunnableConfig = {"configurable": {"thread_id": "hilo-de-prueba"}}
+    final = await orquestador.ainvoke({"messages": [HumanMessage(CONSULTA)]}, config)
 
     # Solo la conversación con el usuario: la consulta y la respuesta final.
     assert [type(m) for m in final["messages"]] == [HumanMessage, AIMessage]
@@ -569,6 +508,7 @@ def test_formatear_flujo_marca_la_decision_forzada() -> None:
         agente="investigador", ronda=1, instruccion="i", contenido="c", herramientas=[], completa=True
     )
     resultado = ResultadoOrquestador(
+        thread_id="t",
         respuesta="r",
         recorrido=["supervisor", "investigador", "supervisor", "sintesis"],
         decisiones=[
@@ -578,6 +518,7 @@ def test_formatear_flujo_marca_la_decision_forzada() -> None:
         contribuciones=[aporte],
         tarea_completa=False,
         limite_alcanzado=True,
+        aprobacion_pendiente=None,
     )
 
     texto = demo.formatear_flujo(resultado)
@@ -689,3 +630,142 @@ async def test_una_respuesta_final_cortada_por_max_tokens_lleva_una_nota(armar: 
     resultado = await orquestar(orquestador, CONSULTA)
 
     assert resultado.respuesta == f"Sí, hay que hacer rollback porque\n\n{NOTA_TRUNCADA}"
+
+
+# --- Human-in-the-loop: operador y aprobación humana ----------------------------
+
+INSTRUCCION_ROLLBACK = "Hacé el rollback de servicio-pagos: errores 1,3% > 1% [politica-despliegues.md#2]."
+
+
+@pytest.fixture(autouse=True)
+def sistema_de_despliegues_limpio(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Vacía el registro de rollbacks simulados y elimina su latencia en cada test."""
+    monkeypatch.setattr(operator_agent, "LATENCIA_DESPLIEGUE", 0.0)
+    operator_agent.REGISTRO_ROLLBACKS.clear()
+
+
+def guion_con_rollback() -> list[AIMessage]:
+    """El supervisor delega en el operador, que propone el rollback; después se finaliza."""
+    return [
+        decide("operador", INSTRUCCION_ROLLBACK),
+        propone("servicio-pagos", "Errores 1,3% superan el 1%."),
+        decide("FINALIZAR", evaluacion="La acción quedó resuelta."),
+        responde("Listo."),
+    ]
+
+
+async def test_una_accion_critica_pausa_el_grafo_antes_de_ejecutarse(armar: Armar) -> None:
+    orquestador, _, _ = armar(*guion_con_rollback())
+
+    resultado = await orquestar(orquestador, CONSULTA, thread_id="hitl-1")
+
+    assert resultado.aprobacion_pendiente == {
+        "tipo": "aprobacion_requerida",
+        "accion": {"tipo": "rollback", "servicio": "servicio-pagos", "motivo": "Errores 1,3% superan el 1%."},
+        "instruccion": INSTRUCCION_ROLLBACK,
+    }
+    assert resultado.recorrido == ["supervisor", "operador"]
+    assert resultado.respuesta == ""
+    assert operator_agent.REGISTRO_ROLLBACKS == []  # nada se ejecutó sin aprobación
+
+
+async def test_al_aprobar_se_ejecuta_la_accion_y_el_flujo_termina(armar: Armar) -> None:
+    orquestador, modelo, _ = armar(*guion_con_rollback())
+    await orquestar(orquestador, CONSULTA, thread_id="hitl-2")
+
+    resultado = await reanudar(orquestador, "hitl-2", RespuestaAprobacion(aprobado=True, comentario="Dale."))
+
+    assert resultado.aprobacion_pendiente is None
+    assert resultado.recorrido == ["supervisor", "operador", "aprobacion_humana", "supervisor", "sintesis"]
+    assert [r.servicio for r in operator_agent.REGISTRO_ROLLBACKS] == ["servicio-pagos"]
+    (aporte,) = resultado.contribuciones
+    assert aporte["agente"] == "operador" and "APROBÓ" in aporte["contenido"] and "Dale." in aporte["contenido"]
+    assert aporte["herramientas"] == [
+        {"nombre": "ejecutar_rollback", "argumentos": {"servicio": "servicio-pagos", "motivo": "Errores 1,3% superan el 1%."}}
+    ]
+    # El supervisor ve el resultado de la aprobación para decidir cómo seguir.
+    assert "APROBÓ" in llamadas_con(modelo, "Sos el supervisor")[-1][1].text
+    assert resultado.respuesta == "Listo."
+
+
+async def test_al_rechazar_la_accion_no_se_ejecuta(armar: Armar) -> None:
+    orquestador, _, _ = armar(*guion_con_rollback())
+    await orquestar(orquestador, CONSULTA, thread_id="hitl-3")
+
+    resultado = await reanudar(orquestador, "hitl-3", RespuestaAprobacion(aprobado=False, comentario="Esperemos."))
+
+    assert operator_agent.REGISTRO_ROLLBACKS == []
+    (aporte,) = resultado.contribuciones
+    assert "RECHAZÓ" in aporte["contenido"] and aporte["herramientas"] == []
+    assert resultado.respuesta == "Listo."
+
+
+async def test_la_pausa_se_reanuda_desde_otra_instancia_del_grafo() -> None:
+    """Como en la API: un worker pausa, otro reanuda, compartiendo solo el checkpointer."""
+    checkpointer = InMemorySaver()
+    modelo = ModeloFalso(respuestas=guion_con_rollback())
+    retriever = RetrieverFalso(documentos=DOCUMENTOS)
+    await orquestar(crear_orquestador(modelo, retriever, checkpointer=checkpointer), CONSULTA, thread_id="hitl-4")
+
+    otra = crear_orquestador(modelo, retriever, checkpointer=checkpointer)
+    resultado = await reanudar(otra, "hitl-4", RespuestaAprobacion(aprobado=True))
+
+    assert resultado.recorrido[-1] == "sintesis"
+    assert len(operator_agent.REGISTRO_ROLLBACKS) == 1
+
+
+async def test_reanudar_un_hilo_sin_pausa_lanza_error(armar: Armar) -> None:
+    orquestador, _, _ = armar(*guion_completo())
+    await orquestar(orquestador, CONSULTA, thread_id="hitl-5")
+
+    with pytest.raises(SinAprobacionPendienteError):
+        await reanudar(orquestador, "hitl-5", RespuestaAprobacion(aprobado=True))
+
+
+async def test_una_respuesta_de_aprobacion_invalida_lanza_error(armar: Armar) -> None:
+    orquestador, _, _ = armar(*guion_con_rollback())
+    await orquestar(orquestador, CONSULTA, thread_id="hitl-6")
+
+    with pytest.raises(AprobacionInvalidaError):
+        await orquestador.ainvoke(Command(resume={"ok": "tal vez"}), {"configurable": {"thread_id": "hitl-6"}})
+    assert operator_agent.REGISTRO_ROLLBACKS == []
+
+
+async def test_si_el_operador_no_arma_una_accion_valida_no_hay_pausa(armar: Armar) -> None:
+    orquestador, _, _ = armar(
+        decide("operador", "Hacé un rollback."),
+        responde("No sé qué servicio."),  # sin salida estructurada
+        decide("FINALIZAR"),
+        responde("No se pudo ejecutar."),
+    )
+
+    resultado = await orquestar(orquestador, CONSULTA)
+
+    assert resultado.aprobacion_pendiente is None
+    (aporte,) = resultado.contribuciones
+    assert (aporte["contenido"], aporte["completa"]) == (SIN_ACCION, False)
+    assert operator_agent.REGISTRO_ROLLBACKS == []
+
+
+def test_el_supervisor_solo_delega_acciones_pedidas_y_confirmadas() -> None:
+    assert "SOLO si el usuario pidió explícitamente" in SISTEMA_SUPERVISOR
+    assert "Nunca ejecutes una acción por iniciativa propia" in SISTEMA_SUPERVISOR
+
+
+async def test_el_demo_pide_la_aprobacion_y_reanuda(
+    armar: Armar, capsys: pytest.CaptureFixture[str]
+) -> None:
+    orquestador, _, _ = armar(*guion_con_rollback())
+    solicitudes: list[dict[str, object]] = []
+
+    async def aprobar(solicitud: dict[str, object]) -> RespuestaAprobacion:
+        solicitudes.append(solicitud)
+        return RespuestaAprobacion(aprobado=True)
+
+    codigo = await demo.ejecutar(orquestador, CONSULTA, aprobador=aprobar)
+
+    salida = capsys.readouterr().out
+    assert codigo == 0 and len(solicitudes) == 1
+    assert "(pausado esperando aprobación humana)" in salida
+    assert "aprobacion_humana (operador) (ronda 1)" in salida
+    assert "usa ejecutar_rollback(" in salida

@@ -1,0 +1,35 @@
+# Infraestructura de la API: Redis (estado, cola y checkpoints) y Arize Phoenix (trazas).
+# Opcional: es una alternativa a instalar Redis con Homebrew y correr Phoenix con uvx.
+# La API y el worker se levantan aparte con uv (ver README), porque necesitan la base
+# vectorial local (vectorstore/) y el modelo de embeddings, que no van en la imagen.
+#
+#   docker compose up -d
+#
+# Usa los mismos puertos que la instalación local: si ya tenés Redis o Phoenix
+# corriendo en la máquina, detenelos antes.
+
+services:
+  redis:
+    # Redis 8 trae los módulos de búsqueda y JSON que necesita AsyncRedisSaver.
+    image: redis:8
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-datos:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
+
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    ports:
+      - "6006:6006"   # interfaz web y recepción de trazas (OTLP por HTTP)
+    volumes:
+      - phoenix-datos:/mnt/data
+    environment:
+      - PHOENIX_WORKING_DIR=/mnt/data
+
+volumes:
+  redis-datos:
+  phoenix-datos:

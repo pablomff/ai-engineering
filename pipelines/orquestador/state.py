@@ -16,6 +16,12 @@ momentos distintos:
 - ``tarea_completa`` y ``limite_alcanzado``: cómo terminó el ciclo, para que
   la síntesis sepa si el supervisor validó el resultado o si se cortó por el
   límite de pasos.
+- ``accion_propuesta``: la acción operativa que preparó el operador y que
+  espera la aprobación humana (ver ``aprobacion.py``).
+- ``recorrido``: los nodos en el orden en que terminaron. Vive en el estado,
+  y no solo en quien ejecuta el grafo, porque una ejecución pausada para
+  aprobación humana se reanuda más tarde (incluso en otro proceso) y el
+  recorrido tiene que seguir completo.
 
 Hereda de ``MessagesState``: ``messages`` guarda solo la conversación con el
 usuario (la consulta y la respuesta final). El ida y vuelta interno de cada
@@ -28,13 +34,13 @@ from typing import Annotated, Literal, TypedDict
 
 from langgraph.graph import MessagesState
 
-NombreEspecialista = Literal["investigador", "analista"]
+NombreEspecialista = Literal["investigador", "analista", "operador"]
 """Los especialistas del equipo. Son también los nombres de sus nodos."""
 
-OpcionSupervisor = Literal["investigador", "analista", "FINALIZAR"]
+OpcionSupervisor = Literal["investigador", "analista", "operador", "FINALIZAR"]
 """Lo que puede responder el supervisor: delegar a un especialista o terminar."""
 
-Destino = Literal["investigador", "analista", "sintesis"]
+Destino = Literal["investigador", "analista", "operador", "sintesis"]
 """Los nodos a los que puede ir la arista condicional que sale del supervisor.
 
 ``FINALIZAR`` no es un nodo: lleva a ``sintesis``, que redacta la respuesta
@@ -79,6 +85,19 @@ class Decision(TypedDict):
     forzada: bool
 
 
+class AccionPropuesta(TypedDict):
+    """Una acción con efectos secundarios, lista para que un humano la apruebe.
+
+    Es la acción **exacta** que se va a ejecutar: el humano aprueba estos
+    argumentos, no una instrucción en lenguaje natural que después podría
+    interpretarse distinto.
+    """
+
+    tipo: Literal["rollback"]
+    servicio: str
+    motivo: str
+
+
 class EstadoOrquestador(MessagesState):
     """Estado compartido del grafo (ver el docstring del módulo).
 
@@ -92,3 +111,5 @@ class EstadoOrquestador(MessagesState):
     instruccion: str
     tarea_completa: bool
     limite_alcanzado: bool
+    accion_propuesta: AccionPropuesta | None
+    recorrido: Annotated[list[str], operator.add]

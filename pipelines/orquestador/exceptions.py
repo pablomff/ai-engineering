@@ -34,6 +34,19 @@ class DecisionInvalidaError(OrquestadorError):
     """
 
 
+class AprobacionInvalidaError(OrquestadorError, ValueError):
+    """La respuesta a una aprobación humana no tiene el formato esperado
+    (``aprobado`` y, opcionalmente, ``comentario``)."""
+
+
+class SinAprobacionPendienteError(OrquestadorError):
+    """Se intentó reanudar una ejecución que no está pausada esperando aprobación.
+
+    Por ejemplo, porque ya se aprobó o rechazó, o porque terminó sin llegar
+    a una acción crítica.
+    """
+
+
 class OrquestadorSinConclusionError(OrquestadorError):
     """El grafo alcanzó el ``recursion_limit`` sin terminar.
 
